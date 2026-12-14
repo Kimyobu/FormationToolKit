@@ -111,3 +111,199 @@ def apply(scene, chosen, others, points, preview, show):
         tx.committed=True
     scene.frame_set(frame)
     show(info)
+
+
+# Beta animation tools. Group tags travel with the RCSA objects.
+import bpy
+from . import jobs, timeline
+from .spatial import candidates, nearest
+
+GROUP = "formation_led_group"
+
+
+def members(scene):
+    coll=getattr(scene,"rcsa_drones_collection",None)
+    return [o for o in coll.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)] if coll else []
+
+
+def analyze(scene, objects, start, end):
+    from .boundary import FlightBox
+    from . import signature
+    original=scene.frame_current,scene.frame_subframe
+    before=signature(scene,objects)
+    poses=[]
+    try:
+        for t in (start,end):
+            scene.frame_set(t)
+            poses.append(np.array([tuple(o.matrix_world.translation) for o in objects]))
+    finally:
+        scene.frame_set(original[0],subframe=original[1])
+    a,b=poses
+    fps=scene.render.fps/scene.render.fps_base
+    gap=scene.rcsa_safety_prox_dist
+    speed=scene.rcsa_safety_vel_xyz
+    if min(speed,gap)<=0 or not np.isfinite(poses).all():
+        raise ValueError("Check RCSA limits and coordinates")
+    box=FlightBox(scene)
+    longest=timeline.norm(b-a)
+    conflicts=0
+    for i,j in candidates(a,b,gap):
+        d=timeline.closest(a[i]-a[j],b[i]-b[j])[0]
+        conflicts+=int((d<gap).sum())
+        yield "Checking straight paths",.25
+    # Lower bound even if every destination can be reassigned.
+    col=np.full(len(a),np.inf)
+    bound=0.
+    for h in range(0,len(a),32):
+        dist=timeline.norm(a[h:h+32,None]-b)
+        col=np.minimum(col,dist.min(0))
+        bound=max(bound,dist.min(1).max())
+        yield "Checking reachable destinations",.3+.65*h/len(a)
+    if members(scene)!=objects or signature(scene,objects)!=before:
+        return "Scene changed. Analyze again."
+    bound=max(bound,col.max())
+    available=(end-start)/fps
+    minimum=min(nearest(a),nearest(b))
+    if box.outside(a)+box.outside(b): advice="Check flight area"
+    elif minimum<gap: advice="Check endpoint spacing"
+    elif bound>speed*available: advice="Too far even rematched. Extend time or pre-position separate groups"
+    elif longest.max()>speed*available: advice="Try Optimize Assignment or extend time"
+    elif conflicts: advice="Try Auto 3D in Fix Timeline"
+    else: advice="Straight morph feasible under shown limits"
+    return (f"{len(objects)} drones / {start}-{end} / {available:.2f} s | {advice} | "
+            f"Fixed IDs need >= {math.ceil(longest.max()*fps/speed)/fps:.2f} s ({objects[longest.argmax()].name}) | "
+            f"Free rematch lower bound {math.ceil(bound*fps/speed)/fps:.2f} s | "
+            f"Endpoint min {minimum:.7f} m | Straight conflicts {conflicts} pairs | "
+            "Linear estimate only. Includes dark drones.")
+
+
+def fade(scene,objects,start,end,source,target):
+    from RCSA_UI_Design_V1 import rcsa_set_object_color_keyframe
+    from . import clear_preview
+    if source==target or not all(any(o.get(GROUP)==g for o in objects) for g in (source,target)):
+        raise ValueError("Choose two different nonempty groups")
+    plan=[]
+    for o in objects:
+        if o.get(GROUP) not in (source,target): continue
+        ad=o.animation_data
+        if o.library or o.type!="MESH" or len(o.users_scene)!=1 or (ad and (ad.drivers or ad.nla_tracks or (ad.action and ad.action.library))):
+            raise ValueError("Need editable RCSA mesh and simple animation: "+o.name)
+        base=tuple(o.get("rcsa_light_base_color",o.color))
+        for fc in timeline.curves(o):
+            if fc.data_path!="color": continue
+            if fc.lock or fc.mute or fc.modifiers or fc.sampled_points or any(start<k.co.x<end for k in fc.keyframe_points):
+                raise ValueError("Check LED keys inside fade or locked curves: "+o.name)
+        on=(*base[:3],1.)
+        off=(0.,0.,0.,1.)
+        plan.append((o,on,off) if o.get(GROUP)==source else (o,off,on))
+    clear_preview()
+    original=scene.frame_current,scene.frame_subframe
+    try:
+        with jobs.Transaction() as tx:
+            for i,(obj,left,right) in enumerate(plan):
+                tx.edit(obj)
+                for frame,color in ((start,left),(end,right)):
+                    rcsa_set_object_color_keyframe(obj,color,frame,update_base=False)
+                channels=set()
+                for fc in timeline.curves(obj):
+                    if fc.data_path!="color": continue
+                    keys={k.co.x:k for k in fc.keyframe_points}
+                    if start not in keys or end not in keys:
+                        raise ValueError("Missing LED key: "+obj.name)
+                    keys[start].interpolation="LINEAR"
+                    fc.update()
+                    channels.add(fc.array_index)
+                    if any(abs(fc.evaluate(t)-v[fc.array_index])>1e-5 for t,v in ((start,left),(end,right))):
+                        raise ValueError("LED value mismatch: "+obj.name)
+                if channels!=set(range(4)): raise ValueError("Incomplete LED channels: "+obj.name)
+                if i%20==0: yield "Writing RCSA LED keys",(i+1)/len(plan)
+            tx.committed=True
+    finally:
+        scene.frame_set(original[0],subframe=original[1])
+    return f"LED {source} to {target}, {len(plan)} drones / {start}-{end} | Positions unchanged. Check all flight paths."
+
+
+class AnimationTool(jobs.Job,bpy.types.Operator):
+    bl_idname="formation_fix.animation_tool"
+    bl_label="Animation Tools (Beta)"
+    bl_options={'UNDO'}
+    action: bpy.props.StringProperty()
+    group: bpy.props.StringProperty()
+
+    def invoke(self,context,event):
+        if self.action in {"FADE","SPLIT"}:
+            message="Replace LED keys at both endpoints?" if self.action=="FADE" else "Replace all group tags?"
+            return context.window_manager.invoke_confirm(self,event,message=message)
+        return self.execute(context)
+
+    def execute(self,context):
+        s=context.scene
+        p=s.formation_kit
+        ds=members(s)
+        wm=context.window_manager
+        try:
+            if jobs.active or context.mode!="OBJECT" or not ds:
+                raise ValueError("Wait for jobs, use Object Mode and choose RCSA drones")
+            if self.action in {"FADE","ANALYZE"}:
+                if p.anim_end<=p.anim_start: raise ValueError("End must follow Start")
+                args=(s,ds,p.anim_start,p.anim_end)
+                steps=analyze(*args) if self.action=="ANALYZE" else fade(*args,p.anim_from,p.anim_to)
+                if not bpy.app.background: return self.begin(context,steps)
+                wm.formation_status=jobs.run_sync(steps)
+            elif self.action=="SELECT":
+                pick=[o for o in ds if o.get(GROUP)==self.group]
+                if not pick or any(not o.visible_get() or o.hide_select for o in pick):
+                    raise ValueError("Group empty or hidden")
+                for o in list(context.selected_objects): o.select_set(False)
+                for o in pick: o.select_set(True)
+                context.view_layer.objects.active=pick[0]
+                wm.formation_status=f"Selected {len(pick)} in {self.group}"
+            elif self.action in {"SET","SPLIT"}:
+                import re
+                split=self.action=="SPLIT"
+                chosen=ds if split else partition(context,ds)[0]
+                if any(o.library for o in chosen): raise ValueError("Linked drones")
+                if split:
+                    if not 0<p.anim_count<len(ds): raise ValueError("Leave drones for both groups")
+                    chosen.sort(key=lambda o:(int(next(iter(re.findall(r"\d+",o.name)),0)),o.name))
+                for i,o in enumerate(chosen):
+                    if split: o[GROUP]="A" if i<p.anim_count else "B"
+                    elif self.group: o[GROUP]=self.group
+                    elif GROUP in o: del o[GROUP]
+                wm.formation_status=f"Updated tags on {len(chosen)} drones"
+            return {'FINISHED'}
+        except Exception as exc:
+            wm.formation_status=str(exc)
+            self.report({'WARNING'},str(exc))
+            return {'CANCELLED'}
+
+
+def animation_panel(layout,context):
+    p=context.scene.formation_kit
+    ds=members(context.scene)
+    def button(row,label,action,group=""):
+        op=row.operator("formation_fix.animation_tool",text=label)
+        op.action=action
+        op.group=group
+    layout.label(text=f"Animation Beta / {len(ds)} drones")
+    row=layout.row(align=True)
+    row.prop(p,"anim_start",text="Start")
+    row.prop(p,"anim_end",text="End")
+    button(layout,"Analyze Formation","ANALYZE")
+    box=layout.box()
+    box.label(text="Groups / one tag per drone")
+    box.prop(p,"anim_count",text="A count")
+    button(box,"Split all by number into A + B","SPLIT")
+    for g in "ABC":
+        row=box.row(align=True)
+        row.label(text=f"{g}  {sum(o.get(GROUP)==g for o in ds)}")
+        button(row,"Assign","SET",g)
+        button(row,"Select","SELECT",g)
+    button(box,"Clear selected tags","SET")
+    row=layout.row()
+    row.prop(p,"anim_from",text="From")
+    row.prop(p,"anim_to",text="To")
+    layout.label(text="LED only. Pre-position both groups.")
+    layout.label(text="Uses base colors. Replaces end keys.")
+    button(layout,"Generate Crossfade","FADE")
+

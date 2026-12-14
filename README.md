@@ -1,4 +1,11 @@
-# Formation Toolkit 4.1.1
+# Formation Toolkit 4.2.0 Beta 1
+
+Install the beta ZIP in a test profile or update from 4.1.1. Back up your scene first. Open Formation > 09 Animation Beta.
+
+* Set Start and End, then Analyze Formation. This checks the straight motion between endpoint poses for the full RCSA collection, including unlit drones. It ignores intermediate keys. Free rematch is a lower bound, not a solved assignment.
+* Split by drone number (A count, remaining B) or assign selected drones to A, B or C. Group tags persist on objects. Use Select and Selected Drones in the formation tools to design each group separately.
+* Pre-position groups. Generate Crossfade writes linear RCSA object color keys from source base color to black and target black to base color. It replaces endpoint colors and refuses interior LED keys. Check the adjacent animation too. No position keys are changed. LED effects baked later may replace these keys.
+
 
 For an upgrade from 3.7.0, use Install from Disk with the 4.1.1 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.1. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
 
@@ -29,3 +36,4 @@ Use Blender 5.3 on Windows x64 with RCSA installed separately. Clone this reposi
 The source repository excludes the viewer binary and the external RCSA add-on. The ZIP updater checks names, sizes and Python syntax. Only choose packages from a trusted source because installation runs Python code. Test updates in a separate Blender profile with a sample scene before distribution.
 
 Based on the supplied Formation Toolkit 3.3.0, with subsequent changes developed with Codex. Independent project, unaffiliated with RCSA.
+

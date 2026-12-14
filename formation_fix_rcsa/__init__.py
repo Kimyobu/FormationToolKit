@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 1, 1),
+    "version": (4, 2, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -1112,7 +1112,12 @@ def choices(names,default):
 
 class FORMATION_Settings(bpy.types.PropertyGroup):
     margin: FloatProperty(default=0.35,min=0,description="ระยะเผื่อขอบกระบอกจากจุดกลางโดรนทุกด้าน")
-    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush"],1)],default="4")
+    anim_start: IntProperty(default=0,min=0,max=1048574)
+    anim_end: IntProperty(default=40,min=0,max=1048574)
+    anim_count: IntProperty(default=120,min=1)
+    anim_from: choices("A B C","A")
+    anim_to: choices("A B C","B")
+    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Animation Beta"],1)],default="4")
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
@@ -1304,7 +1309,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.1.1"
+    bl_label="Formation Toolkit  4.2 Beta"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1328,7 +1333,9 @@ class FORMATION_PT_main(bpy.types.Panel):
             bound=s.rcsa_safety_boundary_object or bpy.data.objects.get("Area_Flight")
             layout.label(text=bound.name if bound else f"±{s.rcsa_safety_area_x:g} / ±{s.rcsa_safety_area_y:g} / Z {s.rcsa_safety_alt_min:g}–{2*s.rcsa_safety_alt_max:g} m")
 
-        if p.tool=="8":
+        if p.tool=="9":
+            selection.animation_panel(layout,context)
+        elif p.tool=="8":
             brush.panel(layout,context)
         elif p.tool!="7":
             layout.label(text=f"Frame {s.frame_current}    |    {len(c.all_objects) if c else 0} objects")
@@ -1379,7 +1386,7 @@ class FORMATION_PT_main(bpy.types.Panel):
         layout.separator()
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
-classes=(jobs.CancelJob,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
+classes=(jobs.CancelJob,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
 from . import brush
 
 def register():
