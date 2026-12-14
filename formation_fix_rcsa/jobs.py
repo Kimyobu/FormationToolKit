@@ -103,7 +103,7 @@ def panel(layout):
     layout.operator("formation_fix.cancel", icon="CANCEL")
 
 
-def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restricted):
+def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restricted, options, colors, allow_extra):
     python = Path(sys.prefix)/"bin"/"python.exe"
     if not python.is_file():
         raise RuntimeError("Cannot find the Python bundled with Blender")
@@ -119,6 +119,8 @@ def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restri
     with tempfile.TemporaryDirectory(prefix="formation-") as directory:
         folder = Path(directory)
         sampled = 0
+        best=None
+        low=attempts[0]
         for attempt,span in enumerate(attempts):
             if moving:
                 count = 4*span+1
@@ -136,7 +138,7 @@ def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restri
                     finally:
                         scene.frame_set(original[0],subframe=original[1])
             np.savez(folder/"input.npz",A=A,B=B,static=static,moving=len(moving),
-                     timing=[start,start+span,restricted],limits=[fps,limit,gap],
+                     options=options,colors=colors,timing=[start,start+span,restricted],limits=[fps,limit,gap],
                      origin=box.origin,mat=box.mat,inv=box.inv,lo=box.lo,hi=box.hi)
             (folder/"retry").unlink(missing_ok=True)
             (folder/"progress").unlink(missing_ok=True)
@@ -150,7 +152,7 @@ def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restri
                             iteration,total = map(int,(folder/"progress").read_text().split())
                         except (OSError,ValueError):
                             iteration,total = 0,200 if restricted else 180
-                        yield (f"Solving {len(A)} drones · {attempt+1}/{len(attempts)} · {iteration}/{total}",
+                        yield (f"Solving {len(A)} drones · {span} frames · {iteration}/{total}",
                                .25+.45*iteration/total)
                 finally:
                     if child.poll() is None:
@@ -160,8 +162,23 @@ def solve(scene, fixed, start, end, attempts, A, B, box, gap, fps, limit, restri
                 raise RuntimeError((folder/"log").read_text(errors="replace").strip()[-240:])
             if not (folder/"retry").exists():
                 with np.load(folder/"result.npz",allow_pickle=False) as data:
-                    return data["frames"].tolist(),data["P"],float(data["minimum"]),float(data["speed"])
-    return None
+                    best=data["frames"].tolist(),data["P"],float(data["minimum"]),float(data["speed"])
+            else:
+                required=int((folder/"retry").read_text() or 0)
+                if required and not allow_extra:
+                    raise ValueError(f"Speed requires at least {required} frames. Have {span}.")
+                low=max(span+1,required)
+            if not allow_extra or attempt>=10: break
+            if best:
+                high=best[0][-1]-start
+                if high<=low: break
+                nxt=(low+high)//2
+            else:
+                nxt=low if required else max(low,round(span*1.25))
+                if attempt>=5: break
+            if max(scene.frame_end,end)+nxt-(end-start)>1048574: break
+            attempts.append(nxt)
+        return best
 
 
 class Transaction:

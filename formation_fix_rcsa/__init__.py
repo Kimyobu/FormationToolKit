@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 0, 1),
+    "version": (4, 1, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -24,10 +24,13 @@ def signature(scene, objects):
     settings = (scene.frame_end, scene.render.fps, scene.render.fps_base,
                 scene.rcsa_safety_vel_xyz, scene.rcsa_safety_prox_dist,
                 scene.rcsa_drones_collection, scene.formation_kit.fix_keep_frames,
-                scene.formation_kit.fix_selected)
+                scene.formation_kit.fix_selected,scene.formation_kit.optimize_assignment,
+                scene.formation_kit.repair_precision,scene.formation_kit.avoidance,
+                scene.formation_kit.depth_axis,scene.formation_kit.depth_limit,
+                scene.formation_kit.smart_timing)
     state = [settings, *(x.tobytes() for x in (box.mat,box.origin,box.lo,box.hi))]
     for obj in objects:
-        state.append((obj.as_pointer(),tuple(obj.matrix_world.translation),obj.select_get()))
+        state.append((obj.as_pointer(),tuple(obj.matrix_world.translation),obj.select_get(),tuple(obj.color)))
         for curve in curves(obj):
             coords = np.empty(len(curve.keyframe_points)*2, dtype=np.float32)
             curve.keyframe_points.foreach_get("co", coords)
@@ -44,7 +47,11 @@ def fix(preview, light_mode):
         scene.frame_set(frame[0],subframe=frame[1])
 
 
-def fix_steps(PREVIEW_ONLY,LIGHT_MODE):
+suggestion=None
+
+
+def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
+    global suggestion
     yield "Reading animation",.02
     s=bpy.context.scene
     from . import timeline
@@ -106,25 +113,48 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE):
         s.frame_set(original[0],subframe=original[1])
     before = signature(s,watched)
     yield f"Planning {len(ds)} drones",.10
-    adjusted = box.outside(A)+box.outside(B)
-    restricted = selected or locked or len(ds)==1
-    duration = end-start
-    span = duration
-    if restricted:
-        if adjusted: return "Endpoint outside flight area. Keys unchanged."
-        if min(nearest(A),nearest(B))<gap:
-            return "Endpoint spacing too small. Keys unchanged."
-        required=math.ceil(float(timeline.norm(B-A).max())*fps/limit)
-        if locked and required>duration:
-            return f"Need at least {required} frames for speed. Have {duration}. Keys unchanged."
-        span=max(duration,required)
-    attempts = []
-    for _ in range(4 if restricted and not locked else 1):
-        if max(s.frame_end,times[-1])+span-duration>1048574:
-            break
-        attempts.append(span)
-        span=max(span+2,math.ceil(span*1.25))
-    result = yield from jobs.solve(s,fixed,start,end,attempts,A,B,box,gap,fps,limit,restricted)
+    adjusted=0
+    max_shift=0.
+    for label,points in ((start,A),(end,B)):
+        d=nearest(points)
+        if d<gap:
+            if settings.repair_precision and d>=gap-1e-5:
+                repaired=timeline.repair(points,gap)
+                max_shift=max(max_shift,float(timeline.norm(repaired-points).max()))
+                points[:]=repaired
+                adjusted+=1
+            else:
+                from .spatial import candidates
+                for left,right in candidates(points,points,gap):
+                    dist=timeline.norm(points[left]-points[right])
+                    k=dist.argmin()
+                    if dist[k]<=d+1e-12:
+                        i,j=left[k],right[k]
+                        break
+                return f"Frame {label}: {ds[i].name} / {ds[j].name} {d:.9f} m < {gap:g} m. "+("Enable Repair Precision." if d>=gap-1e-5 else "Adjust spacing.")
+        if box.outside(points): return "Endpoint outside flight area. Keys unchanged."
+    duration=end-start
+    optimize=settings.optimize_assignment and end==times[-1] and 1<len(ds)<=2500
+    groups={}
+    colors=[]
+    for obj,track in zip(ds,tracks):
+        rgba=list(obj.color)
+        for fc in track:
+            if fc.data_path=="color": rgba[fc.array_index]=fc.evaluate(end)
+        colors.append(groups.setdefault(tuple(rgba),len(groups)))
+    mode=settings.avoidance
+    axis="XYZ".index(settings.depth_axis)
+    options=(("AUTO","DEPTH","PLANE","ORIGINAL").index(mode),axis,settings.depth_limit,optimize)
+    stamp=(s.as_pointer(),before,original,LIGHT_MODE,tuple(colors),A.tobytes(),B.tobytes())
+    if use_suggestion:
+        if not suggestion or suggestion[0]!=stamp:
+            suggestion=None
+            return "Scene or settings changed. Preview again."
+        result=suggestion[1]
+    else:
+        suggestion=None
+        result=yield from jobs.solve(s,fixed,start,end,[duration],A,B,box,gap,fps,limit,True,
+                                     options,colors,not locked)
     if not result:
         return f"No valid path found for {start}-{end}. Keys unchanged."
     frames,P,minimum,peak = result
@@ -148,7 +178,15 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE):
     report+=f" | Area OK, adjusted endpoints: {adjusted}"
     light_count=sum(len(f.keyframe_points) for track in tracks for f in track if f.data_path=="color")
     report+=f" | Light {LIGHT_MODE if delta else 'KEEP'}: {light_count}"
-    if PREVIEW_ONLY: return "Preview "+report
+    offset=P[:,:,axis]-(P[0,:,axis]+
+        ((np.asarray(frames)-start)/(frames[-1]-start))[:,None]*(P[-1,:,axis]-P[0,:,axis]))
+    report+=f" | {(frames[-1]-start)/fps:.2f} s | {mode} | Peak depth {abs(offset).max():.3f} m | Rematched {np.count_nonzero(np.any(B!=P[-1],axis=1))}"
+    if settings.optimize_assignment and not optimize: report+=" | Kept assignment (not final or outside 2-2500)"
+    report+=f" | Original {duration/fps:.2f} s | Max repair {max_shift*1000:.3f} mm"
+    if PREVIEW_ONLY or (delta and settings.smart_timing and not use_suggestion):
+        if delta: suggestion=(stamp,result)
+        return "Preview "+report
+    suggestion=None
     if delta and any(k.co.x+delta>1048574 for track in tracks for f in track for k in f.keyframe_points):
         return "Later keys exceed timeline limit. Keys unchanged."
     with jobs.Transaction() as transaction:
@@ -214,16 +252,17 @@ class FORMATION_OT_fix(jobs.Job,bpy.types.Operator):
     bl_description="แก้เส้นทางระหว่างคีย์ตำแหน่งสองจุดที่คร่อมเฟรมปัจจุบัน ตามโหมดการเลือกและเวลา"
     bl_options={'UNDO'}
     preview: bpy.props.BoolProperty(default=True)
+    suggested: bpy.props.BoolProperty(default=False)
 
     def execute(self,context):
         scene=context.scene
         wm=context.window_manager
         if not bpy.app.background:
-            return self.begin(context,fix_steps(self.preview,wm.formation_light))
+            return self.begin(context,fix_steps(self.preview,wm.formation_light,self.suggested))
         t=scene.frame_current
         sub=scene.frame_subframe
         try:
-            message=fix(self.preview,wm.formation_light)
+            message=jobs.run_sync(fix_steps(self.preview,wm.formation_light,self.suggested))
         except Exception as exc:
             message="Stopped: "+str(exc)
         finally:
@@ -426,15 +465,16 @@ def formation(p,preview,wm,drawing=None):
             if AS_IS:
                 anchor=(p.min(axis=0)+p.max(axis=0))/2
             offset=p-anchor
-            scale=MIN_DISTANCE/gap
+            goal_gap=MIN_DISTANCE+.0001
+            scale=goal_gap/gap
             for attempt in range(5):
                 p=(anchor+offset*scale).astype(np.float32).astype(float)
                 actual=nearest(p)
-                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.00005:
+                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.001:
                     break
                 if actual<=0 or not np.isfinite(actual):
                     return stop("Check distances and coordinates")
-                scale*=(MIN_DISTANCE+0.000005*(attempt+1))/actual
+                scale*=(goal_gap+0.000005*(attempt+1))/actual
             else:
                 return stop("Cannot match spacing at these coordinates.")
         ctx.view_layer.update()
@@ -454,6 +494,8 @@ def formation(p,preview,wm,drawing=None):
             if p is None or box.outside(p):
                 return stop("Too large for area. Adjust layout, spacing or orientation.")
             summary+=f" | Area adjusted ({outside} outside before)"
+        if MIN_DISTANCE and nearest(p.astype(np.float32).astype(float))<MIN_DISTANCE:
+            return stop("Rounded positions below spacing. Increase spacing or reduce coordinates.")
         if selected_mode:
             return (yield from selection.apply(scene, old, untouched, p, CHECK_ONLY, show))
         existing=[tuple(o.matrix_world.translation) for o in preserved]
@@ -1030,7 +1072,14 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
-    fix_keep_frames: BoolProperty(name="Keep Original Frames", default=True,
+    optimize_assignment: BoolProperty(name="Optimize Assignment",default=True)
+    repair_precision: BoolProperty(name="Repair Precision",default=False)
+    avoidance: EnumProperty(items=[("AUTO","Auto 3D",""),("DEPTH","Prefer Depth",""),
+                                  ("PLANE","Keep Plane",""),("ORIGINAL","Original","")],default="AUTO")
+    depth_axis: choices("X Y Z","Y")
+    depth_limit: FloatProperty(name="Max Depth (m)",default=4,min=0)
+    smart_timing: BoolProperty(name="Smart Timing",default=True)
+    fix_keep_frames: BoolProperty(name="Keep Original Frames", default=False,
         description="คงเฟรมต้นและปลาย เพิ่มจุดหลบเฉพาะภายในช่วง ไม่เลื่อนคีย์ถัดไปหรือคีย์ไฟ")
     selected_only: BoolProperty(name="Selected Drones", default=False,
         description="จัดรูปทรงเฉพาะโดรนที่เลือก คีย์ตำแหน่งที่เฟรมปัจจุบัน คงสีและขนาดเดิม")
@@ -1211,7 +1260,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.0.1"
+    bl_label="Formation Toolkit  4.1"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1251,11 +1300,19 @@ class FORMATION_PT_main(bpy.types.Panel):
             if p.fix_selected:
                 layout.label(text=f"{len(selection.drones(context))} selected | Others read-only")
                 layout.label(text="Moving neighbors sampled at ¼ frame")
+            layout.prop(p,"repair_precision")
+            layout.prop(p,"optimize_assignment")
+            layout.label(text="Rematch final pose only, same colors")
+            layout.prop(p,"avoidance",text="Avoidance")
+            if p.avoidance!="ORIGINAL":
+                layout.prop(p,"depth_axis",text="Depth Axis")
+                if p.avoidance!="PLANE": layout.prop(p,"depth_limit")
             layout.prop(p,"fix_keep_frames",toggle=True)
             if p.fix_keep_frames:
                 layout.label(text="Keep timing and light keys")
             else:
-                layout.label(text="May shift later keys",icon="INFO")
+                layout.prop(p,"smart_timing")
+                layout.label(text="Confirm time change" if p.smart_timing else "May shift later keys",icon="INFO")
                 layout.prop(wm,"formation_light",text="Bake Light")
             layout.label(text="Place playhead between pose keys")
             layout.label(text="Save a copy before applying")
@@ -1265,6 +1322,10 @@ class FORMATION_PT_main(bpy.types.Panel):
             if p.fix_selected and not selection.drones(context): row.enabled=False
             row.operator("formation_fix.run",text="Preview",icon='VIEWZOOM').preview=True
             row.operator("formation_fix.run",text="Fix Timeline",icon='TIME').preview=False
+            if suggestion and not p.fix_keep_frames:
+                op=row.operator("formation_fix.run",text="Apply Suggested Timing")
+                op.preview=False
+                op.suggested=True
         if wm.formation_status:
             box=layout.box()
             import textwrap

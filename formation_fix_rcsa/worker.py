@@ -94,10 +94,20 @@ def solve(folder):
         A,B = payload["A"],payload["B"]
         start,end,locked = map(int,payload["timing"])
         fps,limit,gap = payload["limits"]
+        mode,axis,depth,optimize=payload["options"]
+        if optimize:
+            cache=folder/"order.npy"
+            if not cache.exists():
+                np.save(cache,timeline.match(A,B,payload["colors"],limit/fps))
+            B=B[np.load(cache)]
+        required=math.ceil(timeline.norm(B-A).max()*fps/limit)
+        if required>end-start:
+            (folder/"retry").write_text(str(required))
+            return
         if locked:
             path = folder/"samples.raw"
             samples = np.memmap(path,dtype=float,mode="r",shape=(4*(end-start)+1,int(payload["moving"]),3)) if path.exists() else None
-            result = timeline.plan(payload["static"],samples,start,end-start,A,B,box,gap,limit/fps,progress)
+            result = timeline.plan(payload["static"],samples,start,end-start,A,B,box,gap,limit/fps,progress,("AUTO","DEPTH","PLANE","ORIGINAL")[int(mode)],int(axis),depth)
             if result is None:
                 (folder/"retry").touch()
                 return
@@ -113,7 +123,7 @@ def solve(folder):
                     d = timeline.closest(a[i]-a[j],b[i]-b[j])[0]
                     minimum = min(minimum,float(d.min()))
         speed = float((timeline.norm(np.diff(P,axis=0))/np.diff(frames)[:,None]).max()*fps)
-        if not np.isfinite(P).all() or box.outside(P) or speed>limit+1e-8 or minimum<gap-1e-8:
+        if not np.isfinite(P).all() or box.outside(P) or speed>limit or minimum<gap:
             raise ValueError("Final validation failed. Keys unchanged.")
         np.savez(folder/"result.npz",frames=frames,P=P,minimum=minimum,speed=speed)
 

@@ -87,7 +87,7 @@ def apply(scene, chosen, others, points, preview, show):
             f'Frame {frame}', f'{len(others)} unchanged']
     if math.isfinite(spacing):
         info.append(f'Nearest to selected {spacing:.4f} m')
-        if spacing < scene.rcsa_safety_prox_dist - 1e-5:
+        if spacing < scene.rcsa_safety_prox_dist:
             info.append('WARNING: endpoint spacing below RCSA minimum')
     info.append('Paths not checked')
     if preview:

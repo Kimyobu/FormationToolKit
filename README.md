@@ -1,6 +1,16 @@
-# Formation Toolkit 4.0.1
+# Formation Toolkit 4.1.0
 
-For an upgrade from 3.7.0, use Install from Disk with the 4.0.1 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.0.1. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+For an upgrade from 3.7.0, use Install from Disk with the 4.1.0 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.0. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+
+## Smart 3D Fix Timeline
+
+Place the playhead between two matching location keys. Choose Preview. Enable Repair Precision to correct rounding deficits up to 0.00001 m (maximum displacement 5 mm). Check the reported change before applying. A repaired endpoint may affect adjoining segments, which must be rechecked.
+
+Auto 3D uses Y depth by default for XZ artwork. Choose Z for XY. Keep Plane suppresses deviations on that axis. Original uses the previous fixed-endpoint solver without depth limits. Optimize Assignment can change destinations among identical end-frame object colors on the final location segment for 2–2500 drones. Disable it to retain individual destinations. Object color does not account for custom shader effects.
+
+Keep Original Frames prevents extensions. Otherwise Smart Timing proposes the shortest validated duration found in a bounded search. Use Apply Suggested Timing to commit a longer preview, or Fix Timeline for unchanged timing. Disabling Smart Timing permits immediate extension. Preview again after any edits. Back up the scene first.
+
+## Formation tools
 
 Selected Drones > Keep Original Center (default on) places the new formation at the mean world XYZ of the selected drones on the current frame. This translates even a World coordinates model. Disable it for absolute placement. If the centered shape exceeds the flight area, Apply stops without moving the group.
 

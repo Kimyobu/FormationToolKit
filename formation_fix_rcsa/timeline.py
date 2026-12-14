@@ -33,20 +33,33 @@ else:
     from spatial import candidates
 
 
-def plan(static, samples, start, duration, A, B, box, gap, step, progress=None):
+def plan(static, samples, start, duration, A, B, box, gap, step, progress=None, mode='AUTO', axis=1, depth=4.):
     # The movable path is linear between integer keys. For each segment,
     # project relative motion onto its closest point, including both endpoints.
     frames = start+np.rint(np.linspace(0,duration,min(12,duration)+1)).astype(int)
     P = A+(B-A)*((frames-start)/duration)[:,None,None]
+    baseline=P.copy()
+    pad=.025
+    if mode in ('AUTO','DEPTH') and duration>1:
+        lanes=np.zeros(len(A))
+        for i,j in candidates(A,B,gap):
+            d,_,u,_=closest(A[i]-A[j],B[i]-B[j])
+            for k in np.flatnonzero(d<gap):
+                x,y=i[k],j[k]
+                sign=1 if lanes[x]>=lanes[y] else -1
+                lanes[x]+=sign
+                lanes[y]-=sign
+        ramp=np.sin(np.pi*(frames[1:-1]-start)/duration)
+        P[1:-1,:,axis]+=ramp[:,None]*np.clip(lanes,-1,1)*np.minimum(min(depth,gap*.65),np.sqrt(np.maximum(0,(duration*step)**2-norm(B-A)**2))*.35)
     allowed = np.diff(frames)*step
     rng = np.random.default_rng(42)
 
     def contacts(h):
         a,b = P[h],P[h+1]
-        for i,j in candidates(a,b,gap+.025):
+        for i,j in candidates(a,b,gap+pad):
             yield i,j,closest(a[i]-a[j],b[i]-b[j])
         if len(static):
-            radius = max(gap+.025, float(norm(static-a[0]).min()))
+            radius = max(gap+pad, float(norm(static-a[0]).min()))
             for si,sj in candidates(a,b,radius,(static,static)):
                 yield si,None,closest(a[si]-static[sj],b[si]-static[sj])
         if samples is not None:
@@ -70,6 +83,10 @@ def plan(static, samples, start, duration, A, B, box, gap, step, progress=None):
             segment = samples[4*(begin-start):4*(end-start)+1]
             obstacle_bounds.append((segment.min(0),segment.max(0)))
     for iteration in range(200):
+        if mode!="ORIGINAL":
+            width=0 if mode=="PLANE" else depth
+            ref=baseline[1:-1,:,axis]
+            P[1:-1,:,axis]=np.clip(P[1:-1,:,axis],ref-width,ref+width)
         if progress:
             progress(iteration+1,200)
         P = P.astype(np.float32).astype(float)
@@ -81,20 +98,27 @@ def plan(static, samples, start, duration, A, B, box, gap, step, progress=None):
         for h in range(len(P)-1):
             for left,right,(d,v,t,w) in contacts(h):
                 minimum=min(minimum,float(d.min()))
-                ids=np.flatnonzero(d<gap+.025)
+                ids=np.flatnonzero(d<gap+pad)
                 if not len(ids):
                     continue
                 u=t[ids]
                 f=(1-u)*(h>0)
                 g=u*(h+1<len(P)-1)
                 direction=v[ids]/np.maximum(d[ids,None],1e-10)
+                if mode=="DEPTH":
+                    direction[:,axis]*=1.5
                 zero=d[ids]<1e-7
                 if zero.any():
-                    axis=w[ids[zero]]
-                    perp=np.cross(axis,rng.normal(size=axis.shape))
-                    perp[norm(perp)<1e-10]=[0,1,0]
+                    velocity=w[ids[zero]]
+                    perp=np.cross(velocity,rng.normal(size=velocity.shape))
+                    if mode=="PLANE":
+                        normal=np.eye(3)[axis]
+                        perp=np.cross(velocity,normal)
+                        perp[norm(perp)<1e-10]=np.eye(3)[(axis+1)%3]
+                    else:
+                        perp[norm(perp)<1e-10]=np.eye(3)[axis]
                     direction[zero]=perp/norm(perp)[:,None]
-                scale=(gap+.025-d[ids])/np.maximum(f*f+g*g,.02)
+                scale=(gap+pad-d[ids])/np.maximum(f*f+g*g,.02)
                 push=direction*scale[:,None]*(.42 if right is not None else .84)
                 for row,weight in [(h,f),(h+1,g)]:
                     np.add.at(shifts[row],left[ids],push*weight[:,None])
@@ -116,3 +140,79 @@ def plan(static, samples, start, duration, A, B, box, gap, step, progress=None):
                 if h+1<len(P)-1: P[h+1]-=move
         P[1:-1]=box.world(np.clip(box.local(P[1:-1]),box.lo,box.hi))
     return None
+
+"""Endpoint rounding and deterministic bottleneck matching."""
+import numpy as np
+if __package__:
+    from .spatial import nearest
+else:
+    from spatial import nearest
+
+
+def repair(p,gap):
+    d=nearest(p)
+    if d>=gap:
+        return p
+    if d<gap-1e-5 or d<=0:
+        raise ValueError("Spacing deficit exceeds rounding allowance")
+    c=p.mean(0)
+    q=(c+(p-c)*((gap+.0001)/d)).astype('f').astype(float)
+    if nearest(q)<gap or np.linalg.norm(q-p,axis=1).max()>.005:
+        raise ValueError("Cannot repair within 5 mm")
+    return q
+
+
+def match(a,b,colors,step):
+    n=len(a)
+    if n>2500:
+        raise ValueError("Disable assignment above 2500 drones")
+    d=np.empty((n,n))
+    for i,p in enumerate(a):
+        d[i]=np.linalg.norm(b-p,axis=1)
+        d[i,colors!=colors[i]]=np.inf
+    lower=int(np.ceil(max(d.min(0).max(),d.min(1).max())/step))
+    upper=int(np.ceil(d.diagonal().max()/step))
+    def attempt(cap):
+        edges=[]
+        for row in d:
+            js=np.flatnonzero(row<=cap*step)
+            edges.append(js[np.argsort(row[js],kind='stable')].tolist())
+        owner=[-1]*n
+        dest=[-1]*n
+        for root in sorted(range(n),key=lambda i:len(edges[i])):
+            queue=[root]
+            parent={}
+            for i in queue:
+                for j in edges[i]:
+                    if j in parent: continue
+                    parent[j]=i
+                    if owner[j]<0:
+                        while j>=0:
+                            k=parent[j]
+                            owner[j]=k
+                            dest[k],j=j,dest[k]
+                        break
+                    queue.append(owner[j])
+                else: continue
+                break
+            else: return None
+        return np.array(dest)
+    while lower<upper:
+        mid=(lower+upper)//2
+        if attempt(mid) is None: lower=mid+1
+        else: upper=mid
+    m=attempt(lower)
+    if m is None: raise ValueError("No color-compatible assignment found")
+    # Shorten crossed trips without increasing the frame bound.
+    for _ in range(8):
+        changed=False
+        for i in range(n):
+            x,y=d[i,m],d[:,m[i]]
+            savings=d[i,m[i]]**2+d[np.arange(n),m]**2-x*x-y*y
+            savings[np.maximum(x,y)>lower*step]=-np.inf
+            j=savings.argmax()
+            if savings[j]>1e-9:
+                m[i],m[j]=m[j],m[i]
+                changed=True
+        if not changed: break
+    return m

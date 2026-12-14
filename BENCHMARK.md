@@ -39,3 +39,17 @@ python tests/planbench.py . 2000
 ~~~
 
 ตรวจเทียบการคัดคู่กับทุกคู่ที่ 2, 120, 192 และ 501 ลำ รวมตำแหน่งนิ่ง การเคลื่อนที่เร็ว คู่สลับตำแหน่ง และสิ่งกีดขวางเคลื่อนที่ ไม่พบคู่ต่ำกว่าเกณฑ์ที่ถูกคัดทิ้งในชุดนี้ ทดสอบกรณีไม่มีคำตอบในหนึ่งเฟรมแล้ว ระบบปฏิเสธเส้นทาง ตรวจการยกเลิกระหว่างคำนวณและเขียนคีย์ การเปลี่ยนฉากก่อนเขียน โหมดล็อกเวลา ยืดเวลา เลือกบางลำ และเครื่องมือสร้างรูปทั้ง 5 แบบใน Blender แล้ว การตรวจเพื่อนบ้านเคลื่อนที่อาศัยตัวอย่างทุก 0.25 เฟรม อาจพลาดความโค้งระหว่างตัวอย่าง ผลนี้ใช้กับการจำลองเท่านั้น
+
+## 4.1 Auto 3D
+
+Same grid translation benchmark as above (one run per size, planner only, excluding assignment and Blender I/O).
+
+| Drones | Seconds | Peak MiB |
+|---:|---:|---:|
+|100|0.0948|33.0|
+|300|0.1528|33.4|
+|500|0.1734|34.2|
+|1000|0.4985|35.3|
+|2000|0.9086|37.9|
+
+Separate 300-drone planar transition reconstructed in Blender 5.3.1 at 10 fps. At 1.8 m/s the original fixed destinations need at least 313 frames by straight-line distance. Rematching reduces the lower bound to 61 frames. The shortest validated result found was 62 frames with precision repair enabled. All 44,850 pairs checked continuously across each of 12 linear segments after reading back keyframes. Minimum separation 2.00009699 m, peak speed 1.79997048 m/s, maximum depth deviation 1.259 m. This is a simulation benchmark, not a flight clearance.
