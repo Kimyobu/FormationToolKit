@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 0, 0),
+    "version": (4, 0, 1),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -438,12 +438,17 @@ def formation(p,preview,wm,drawing=None):
             else:
                 return stop("Cannot match spacing at these coordinates.")
         ctx.view_layer.update()
-        if selected_mode and settings.selection_center and not AS_IS:
+        keep_center = selected_mode and settings.selection_center
+        if keep_center:
             center = np.array([tuple(o.matrix_world.translation) for o in old]).mean(0)
-            p = p - p.mean(0) + center
+            p = (p - p.mean(0) + center).astype(np.float32).astype(float)
+            if np.max(np.abs(p.mean(0)-center))>1e-5:
+                return stop("Cannot preserve center at this precision.")
         box=FlightBox(scene)
         if box.error: return stop(box.error)
         outside=box.outside(p) if drawing is None else 0
+        if outside and keep_center:
+            return stop("Outside flight area at original center. Reduce size or spacing, or disable Keep Original Center.")
         if outside:
             p=box.fit_pose(p,MIN_DISTANCE)
             if p is None or box.outside(p):
@@ -1029,7 +1034,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
         description="คงเฟรมต้นและปลาย เพิ่มจุดหลบเฉพาะภายในช่วง ไม่เลื่อนคีย์ถัดไปหรือคีย์ไฟ")
     selected_only: BoolProperty(name="Selected Drones", default=False,
         description="จัดรูปทรงเฉพาะโดรนที่เลือก คีย์ตำแหน่งที่เฟรมปัจจุบัน คงสีและขนาดเดิม")
-    selection_center: BoolProperty(name="Use selection center", default=True,
+    selection_center: BoolProperty(name="Keep Original Center", default=True,
         description="ใช้ตำแหน่งเฉลี่ยของกลุ่มที่เลือกเป็นจุดกลาง")
     append: BoolProperty(default=False)
     gap: FloatProperty(default=2,min=0,precision=3,description="ระยะคู่ใกล้สุด 0 เพื่อคงขนาดหรือพิกัด")
@@ -1103,8 +1108,9 @@ def draw_tools(layout,p,context):
     if selected:
         count = len(selection.drones(context))
         layout.label(text=f"{count} selected  |  Location keys only")
-        if not (t=="5" and p.as_is):
-            layout.prop(p,"selection_center")
+        layout.prop(p,"selection_center",toggle=True)
+        if p.selection_center:
+            layout.label(text="Keep mean XYZ at current frame")
         layout.label(text="Keeps size and color", icon="INFO")
         layout.label(text="Preview checks this frame only")
     else:
@@ -1145,7 +1151,9 @@ def draw_tools(layout,p,context):
             layout.label(text="Select a source outside Drones")
             prop("model_mode","Model")
             prop("as_is","World coordinates")
-            if p.as_is and p.gap: layout.label(text="Set distance 0 for exact XYZ",icon='INFO')
+            if p.as_is and selected and p.selection_center:
+                layout.label(text="Model shifts to selected center",icon="INFO")
+            elif p.as_is and p.gap: layout.label(text="Set distance 0 for exact XYZ",icon='INFO')
         if not selected and not p.target and t!="1": prop("count","Sample count")
         if t!="5": prop("plane","2D plane")
         if not (t=="5" and p.as_is):
@@ -1203,7 +1211,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.0"
+    bl_label="Formation Toolkit  4.0.1"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'

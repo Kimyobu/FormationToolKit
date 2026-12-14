@@ -75,3 +75,35 @@ for tool in "12345":
     kit.jobs.run_sync(apply())
     assert wm.formation_status.startswith("Reuse"),(tool,wm.formation_status)
 print("PASS all builders")
+
+import numpy as np
+p.selected_only=True
+p.selection_center=True
+p.as_is=True
+p.center=(20,15,60)
+bpy.context.view_layer.objects.active=cube
+cube.select_set(True)
+chosen=ds[:6]
+for obj in ds:
+    obj.select_set(obj in chosen)
+def centroid():
+    return np.mean([tuple(o.matrix_world.translation) for o in chosen],axis=0)
+origin=centroid()
+rest=state()[6:]
+for tool in ("5","4"):
+    p.tool=tool
+    p.size=4
+    kit.jobs.run_sync(apply())
+    assert wm.formation_status.startswith("Keyed"),wm.formation_status
+    assert np.allclose(centroid(),origin,atol=1e-5,rtol=0)
+    assert state()[6:]==rest
+p.size=1000
+before=state()
+kit.jobs.run_sync(apply())
+assert "Outside flight area" in wm.formation_status and state()==before
+p.size=4
+p.selection_center=False
+p.center=(0,0,30)
+kit.jobs.run_sync(apply())
+assert np.allclose(centroid(),p.center,atol=1e-5)
+print("PASS preserve center, boundary refusal and manual placement")
