@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (3, 7, 0),
+    "version": (4, 0, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -11,78 +11,41 @@ import bpy, math
 import numpy as np
 from . import selection
 
-class FlightBox:
-    def __init__(self,s):
-        obj=s.rcsa_safety_boundary_object or bpy.data.objects.get("Area_Flight")
-        self.error=""
-        self.mat=np.eye(3)
-        self.origin=np.zeros(3)
-        if obj:
-            if obj.animation_data or obj.parent or obj.constraints or obj.modifiers or getattr(obj.data,'shape_keys',None):
-                self.error="Use a static flight boundary"
-                return
-            m=np.array(obj.matrix_world)
-            self.mat=m[:3,:3].T
-            self.origin=m[:3,3]
-            c=np.array(obj.bound_box)
-            lo,hi=c.min(0),c.max(0)
-        else:
-            x,y=s.rcsa_safety_area_x,s.rcsa_safety_area_y
-            lo=np.array([-x,-y,s.rcsa_safety_alt_min])
-            hi=np.array([x,y,2*s.rcsa_safety_alt_max])
-        self.inv=np.linalg.inv(self.mat)
-        margin=(s.formation_kit.margin+0.00005)*np.linalg.norm(self.inv,axis=0)
-        self.lo,self.hi=lo+margin,hi-margin
-        if np.any(self.hi<=self.lo): self.error="Check flight area dimensions or margin"
-
-    def local(self,p):
-        return (np.asarray(p)-self.origin)@self.inv
-
-    def world(self,q):
-        return q@self.mat+self.origin
-
-    def outside(self,p):
-        q=self.local(p)
-        return int(np.any((q<self.lo-0.00002)|(q>self.hi+0.00002),axis=-1).sum())
-
-    def constrain(self,p):
-        q=self.local(p)
-        low=self.lo-q.min(0)
-        high=self.hi-q.max(0)
-        shift=np.where(low<=high,np.clip(0,low,high),(low+high)/2)
-        return self.world(np.clip(q+shift,self.lo,self.hi))
-
-    def fit_pose(self,p,gap):
-        p=np.asarray(p,dtype=float)
-        if not self.outside(p): return p
-        q=self.local(p)
-        factor=min(1.,float(((self.hi-self.lo)/np.maximum(np.ptp(q,axis=0),1e-10)).min()))
-        if factor<0.88 or (factor<1 and gap<=0): return None
-        a=self.constrain((p-p.mean(0))*factor+p.mean(0))
-        if factor>=1 or len(a)<2: return a
-        i,j=np.triu_indices(len(a),1)
-        rng=np.random.default_rng(12)
-        a+=rng.normal(size=a.shape)*np.minimum(np.ptp(a,axis=0),1)*gap*.008
-        a=self.world(np.clip(self.local(a),self.lo,self.hi))
-        for step in range(450):
-            if step%10==0:
-                mask=np.linalg.norm(a[i]-a[j],axis=1)<1.6*gap
-                u,v=i[mask],j[mask]
-            d=a[u]-a[v]
-            length=np.linalg.norm(d,axis=1)
-            near=length<gap+0.002
-            if not near.any(): break
-            push=d[near]*(((gap+.003)/np.maximum(length[near],1e-12)-1)*.48)[:,None]
-            np.add.at(a,u[near],push)
-            np.add.at(a,v[near],-push)
-            a=self.world(np.clip(self.local(a),self.lo,self.hi))
-        a=a.astype(np.float32).astype(float)
-        if self.outside(a) or np.linalg.norm(a[i]-a[j],axis=1).min()<gap: return None
-        return a
+from . import jobs
+from .boundary import FlightBox
+from .spatial import nearest
 
 
-def fix(PREVIEW_ONLY, LIGHT_MODE):
+def signature(scene, objects):
+    from .timeline import curves
+    box = FlightBox(scene)
+    if box.error:
+        raise ValueError(box.error)
+    settings = (scene.frame_end, scene.render.fps, scene.render.fps_base,
+                scene.rcsa_safety_vel_xyz, scene.rcsa_safety_prox_dist,
+                scene.rcsa_drones_collection, scene.formation_kit.fix_keep_frames,
+                scene.formation_kit.fix_selected)
+    state = [settings, *(x.tobytes() for x in (box.mat,box.origin,box.lo,box.hi))]
+    for obj in objects:
+        state.append((obj.as_pointer(),tuple(obj.matrix_world.translation),obj.select_get()))
+        for curve in curves(obj):
+            coords = np.empty(len(curve.keyframe_points)*2, dtype=np.float32)
+            curve.keyframe_points.foreach_get("co", coords)
+            state.append((curve.as_pointer(),hash(coords.tobytes())))
+    return state
 
+
+def fix(preview, light_mode):
+    scene = bpy.context.scene
+    frame = scene.frame_current, scene.frame_subframe
+    try:
+        return jobs.run_sync(fix_steps(preview,light_mode))
+    finally:
+        scene.frame_set(frame[0],subframe=frame[1])
+
+
+def fix_steps(PREVIEW_ONLY,LIGHT_MODE):
+    yield "Reading animation",.02
     s=bpy.context.scene
     from . import timeline
     settings=s.formation_kit
@@ -128,109 +91,55 @@ def fix(PREVIEW_ONLY, LIGHT_MODE):
     if not times or len(times)<2 or not times[0]<=cursor<=times[-1]:
         return "Place playhead between two location keys"
     index=min(len(times)-2,int(np.searchsorted(times,cursor,side='right'))-1)
+
     start,end=map(int,times[index:index+2])
-    i,j=np.triu_indices(len(ds),1)
-    def pose(t):
-        s.frame_set(t)
-        return np.array([tuple(o.location) for o in ds])
-    A=pose(start)
-    B=pose(end)
-    box=FlightBox(s)
+    original = s.frame_current,s.frame_subframe
+    watched = list(coll.all_objects)
+    box = FlightBox(s)
     if box.error: return box.error
-    adjusted=box.outside(A)+box.outside(B)
-    if selected or locked or len(ds)==1:
+    try:
+        s.frame_set(start)
+        A = np.array([tuple(o.location) for o in ds])
+        s.frame_set(end)
+        B = np.array([tuple(o.location) for o in ds])
+    finally:
+        s.frame_set(original[0],subframe=original[1])
+    before = signature(s,watched)
+    yield f"Planning {len(ds)} drones",.10
+    adjusted = box.outside(A)+box.outside(B)
+    restricted = selected or locked or len(ds)==1
+    duration = end-start
+    span = duration
+    if restricted:
         if adjusted: return "Endpoint outside flight area. Keys unchanged."
-        if len(i) and min(timeline.norm(row[i]-row[j]).min() for row in (A,B))<gap:
+        if min(nearest(A),nearest(B))<gap:
             return "Endpoint spacing too small. Keys unchanged."
-        duration=end-start
         required=math.ceil(float(timeline.norm(B-A).max())*fps/limit)
         if locked and required>duration:
             return f"Need at least {required} frames for speed. Have {duration}. Keys unchanged."
         span=max(duration,required)
-        solution=None
-        for attempt in range(1 if locked else 4):
-            if max(s.frame_end,times[-1])+span-duration>1048574:
-                return "Timeline too long. Keys unchanged."
-            solution=timeline.plan(s,fixed,start,span,A,B,box,gap,limit/fps)
-            if solution: break
-            span=max(span+2,math.ceil(span*1.25))
-        if not solution:
-            return f"No valid path found for {start}-{end}. Check spacing or duration. Keys unchanged."
-        frames,P,minimum,ratio=solution
-        delta=frames[-1]-end
-        distance=f"{minimum:.5f} m" if math.isfinite(minimum) else "no pairs"
-        report=(f"{start}-{end} -> {start}-{frames[-1]} | shift +{delta} | "
-                f"{len(ds)} edited, {len(fixed)} read-only | {ratio*limit:.4f} m/s | {distance}")
-        if selected and fixed:
-            report+=" | Moving neighbors sampled every 0.25 frame | Selected pairs and neighbors only"
-    else:
-        A,B=box.fit_pose(A,gap),box.fit_pose(B,gap)
-        if A is None or B is None: return "Endpoint too large. Change layout first."
-
-        norm=lambda x:np.linalg.norm(x,axis=-1)
-        dot=lambda x,y:np.einsum('ij,ij->i',x,y)
-        if min(norm(P[i]-P[j]).min() for P in (A,B))<gap:
-            return "Endpoint spacing is below RCSA minimum"
-        reverse = np.ptp(A,axis=0).max()>np.ptp(B,axis=0).max()
-        # เผื่อระยะก่อนเปลี่ยนรูป คงตำแหน่งจริงที่คีย์ซ้ายและขวา
-        X,Y=(B,A) if reverse else (A,B)
-        P=np.linspace(X+(X-X.mean(0))*0.12,Y+(Y-Y.mean(0))*0.12,9)
-        for h in range(1,len(P)-1):
-            P[h]+=(P[h]-P[h].mean(axis=0))*0.22*np.sin(np.pi*h/(len(P)-1))
-        # หาเวลาที่แต่ละคู่ใกล้ที่สุดในช่วงเส้นตรง ปรับเฉพาะจุดพัก
-        P=np.array([box.constrain(row) for row in P])
-        rng=np.random.default_rng(19)
-        for repeat in range(180):
-            minimum=1e10
-            for h in range(len(P)-1):
-                u=P[h,i]-P[h,j]
-                v=P[h+1,i]-P[h+1,j]-u
-                t=np.clip(-dot(u,v)/np.maximum(dot(v,v),1e-15),0,1)
-                vec=u+t[:,None]*v
-                d=norm(vec)
-                minimum=min(minimum,d.min())
-                weight=(1-t)*(h>0)+t*(h+1<len(P)-1)
-                target=gap+0.05*weight
-                ids=np.where(d<target)[0]
-                if not len(ids): continue
-                a=(1-t[ids])*(h>0)
-                b=t[ids]*(h+1<len(P)-1)
-                direction=vec[ids]/np.maximum(d[ids,None],1e-10)
-                zero=d[ids]<1e-10
-                if zero.any():
-                    perp=np.cross(v[ids[zero]],rng.normal(size=(zero.sum(),3)))
-                    direction[zero]=perp/np.maximum(norm(perp)[:,None],1e-10)
-                push=direction*((target[ids]-d[ids])*0.55/np.maximum(a*a+b*b,1e-10))[:,None]
-                for r,w in [(h,a),(h+1,b)]:
-                    np.add.at(P[r],i[ids],push*w[:,None])
-                    np.add.at(P[r],j[ids],-push*w[:,None])
-            outside=box.outside(P)
-            if outside:
-                P=box.world(np.clip(box.local(P),box.lo,box.hi))
-            elif minimum>=gap+1e-6: break
-        # ตรวจค่าที่ Blender จะเก็บจริง รวมจุดใกล้สุดระหว่างเฟรม
-        if reverse: P=P[::-1]
-        P=np.concatenate((A[None],P,B[None]))
-        P=P.astype(np.float32).astype(float)
-        if box.outside(P): return "Outside area. Keys unchanged."
-        minimum=math.inf
-        for left,right in zip(P,P[1:]):
-            u=left[i]-left[j]
-            v=right[i]-right[j]-u
-            t=np.clip(-dot(u,v)/np.maximum(dot(v,v),1e-15),0,1)
-            minimum=min(minimum,float(norm(u+t[:,None]*v).min()))
-        if not np.isfinite(P).all() or minimum<gap-1e-8:
-            return f"No solution for {start}-{end}. Keys unchanged."
-        spans=np.maximum(1,np.ceil(norm(np.diff(P,axis=0)).max(axis=1)*fps/(limit*0.96))).astype(int)
-        slack=max(0,end-start-int(spans.sum()))
-        spans+=slack//len(spans)
-        spans[:slack%len(spans)]+=1
-        frames=[start]+(start+spans.cumsum()).tolist()
-        delta=frames[-1]-end
-        if max(s.frame_end,times[-1])+delta>1048574:
-            return "Timeline too long"
-        peak=float((norm(np.diff(P,axis=0)).max(axis=1)*fps/spans).max())
-        report=f"{start}-{end} -> {start}-{frames[-1]} | shift +{delta} | {peak:.3f} m/s | {minimum:.6f} m"
+    attempts = []
+    for _ in range(4 if restricted and not locked else 1):
+        if max(s.frame_end,times[-1])+span-duration>1048574:
+            break
+        attempts.append(span)
+        span=max(span+2,math.ceil(span*1.25))
+    result = yield from jobs.solve(s,fixed,start,end,attempts,A,B,box,gap,fps,limit,restricted)
+    if not result:
+        return f"No valid path found for {start}-{end}. Keys unchanged."
+    frames,P,minimum,peak = result
+    delta = frames[-1]-end
+    if max(s.frame_end,times[-1])+delta>1048574:
+        return "Timeline too long"
+    distance = f"{minimum:.5f} m" if math.isfinite(minimum) else "no pairs"
+    report = (f"{start}-{end} -> {start}-{frames[-1]} | shift +{delta} | "
+              f"{len(ds)} edited, {len(fixed)} read-only | {peak:.4f} m/s | {distance}")
+    if selected and fixed:
+        report += " | Moving neighbors sampled every 0.25 frame | Selected pairs and neighbors only"
+    yield "Checking scene",.72
+    if (list(coll.all_objects)!=watched or (s.frame_current,s.frame_subframe)!=original
+            or before!=signature(s,watched)):
+        return "Scene changed. Run again."
     def light_time(t):
         if t<=start: return t
         if t>=end: return t+delta
@@ -242,46 +151,64 @@ def fix(PREVIEW_ONLY, LIGHT_MODE):
     if PREVIEW_ONLY: return "Preview "+report
     if delta and any(k.co.x+delta>1048574 for track in tracks for f in track for k in f.keyframe_points):
         return "Later keys exceed timeline limit. Keys unchanged."
-    for idx,track in enumerate(tracks):
-        for f in track:
-            if not delta and f.data_path!="location": continue
-            if f.data_path=="color" and LIGHT_MODE=="KEEP":
-                continue
-            for k in reversed(list(f.keyframe_points)):
-                x=k.co.x
-                if f.data_path=="color":
-                    shift=light_time(x)-x
-                elif x>=end:
-                    shift=delta
-                elif x>start:
-                    shift=delta*(x-start)/(end-start)
-                else:
-                    shift=0
-                if shift:
-                    l,r=k.handle_left.x,k.handle_right.x
-                    k.co.x=x+shift
-                    k.handle_left.x=l+shift
-                    k.handle_right.x=r+shift
-                if f.data_path=="location" and x in (start,end):
-                    k.co.y=float(P[0 if x==start else -1,idx,f.array_index])
-                if x==start and f.data_path=='location':
-                    k.interpolation='LINEAR'
-            f.update()
-            if f.data_path=='location':
-                for frame,point in zip(frames[1:-1],P[1:-1]):
-                    key=f.keyframe_points.insert(frame,float(point[idx,f.array_index]))
-                    key.interpolation='LINEAR'
+    with jobs.Transaction() as transaction:
+        for idx,obj in enumerate(ds):
+            if s.frame_current != cursor or s.rcsa_drones_collection != coll:
+                raise ValueError("Scene changed during write")
+            transaction.edit(obj)
+            track = curves(obj)
+            for f in track:
+                if not delta and f.data_path!="location": continue
+                if f.data_path=="color" and LIGHT_MODE=="KEEP":
+                    continue
+                for k in reversed(list(f.keyframe_points)):
+                    x=k.co.x
+                    if f.data_path=="color":
+                        shift=light_time(x)-x
+                    elif x>=end:
+                        shift=delta
+                    elif x>start:
+                        shift=delta*(x-start)/(end-start)
+                    else:
+                        shift=0
+                    if shift:
+                        l,r=k.handle_left.x,k.handle_right.x
+                        k.co.x=x+shift
+                        k.handle_left.x=l+shift
+                        k.handle_right.x=r+shift
+                    if f.data_path=="location" and x in (start,end):
+                        k.co.y=float(P[0 if x==start else -1,idx,f.array_index])
+                    if x==start and f.data_path=='location':
+                        k.interpolation='LINEAR'
+                if f.data_path=='location':
+                    for frame,point in zip(frames[1:-1],P[1:-1]):
+                        key=f.keyframe_points.insert(frame,float(point[idx,f.array_index]),options={'FAST'})
+                        key.interpolation='LINEAR'
                 f.update()
-    if not delta: return report
+            if idx%12==0:
+                yield f"Writing {idx+1}/{len(ds)}",.75+.24*(idx+1)/len(ds)
+        old_end=s.frame_end
+        old_lights=(s.rcsa_light_start_frame,s.rcsa_light_end_frame)
+        try:
+            update_timing(s,delta,selected,LIGHT_MODE,light_count,light_time,times)
+        except Exception:
+            s.frame_end=old_end
+            s.rcsa_light_start_frame,s.rcsa_light_end_frame=old_lights
+            raise
+        transaction.committed=True
+    return report
+
+
+def update_timing(s,delta,selected,LIGHT_MODE,light_count,light_time,times):
+    if not delta: return
     if not selected and LIGHT_MODE=="STRETCH" and light_count:
         lo,hi=s.rcsa_light_start_frame,s.rcsa_light_end_frame
         s.rcsa_light_end_frame=int(light_time(hi))
         s.rcsa_light_start_frame=int(light_time(lo))
     s.frame_end=max(s.frame_end+(0 if selected else delta),int(times[-1])+delta)
-    return report
 
 
-class FORMATION_OT_fix(bpy.types.Operator):
+class FORMATION_OT_fix(jobs.Job,bpy.types.Operator):
     bl_idname="formation_fix.run"
     bl_label="Fix Timeline"
     bl_description="แก้เส้นทางระหว่างคีย์ตำแหน่งสองจุดที่คร่อมเฟรมปัจจุบัน ตามโหมดการเลือกและเวลา"
@@ -291,6 +218,8 @@ class FORMATION_OT_fix(bpy.types.Operator):
     def execute(self,context):
         scene=context.scene
         wm=context.window_manager
+        if not bpy.app.background:
+            return self.begin(context,fix_steps(self.preview,wm.formation_light))
         t=scene.frame_current
         sub=scene.frame_subframe
         try:
@@ -326,6 +255,11 @@ class FORMATION_OT_update(bpy.types.Operator):
 
 
 def engine1(p,preview,wm,drawing=None):
+    return jobs.run_sync(formation(p,preview,wm,drawing))
+
+
+def formation(p,preview,wm,drawing=None):
+    yield "Generating formation",.02
     TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
     APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
     MAX_NEW,RADIUS,AS_IS=p.maximum,p.radius,p.tool=="5" and p.as_is
@@ -340,9 +274,9 @@ def engine1(p,preview,wm,drawing=None):
         CENTER=(0,0,0)
         MIN_DISTANCE=0
         GRID=[]
-        PALETTE={}
-        TEXT=""
-    else:
+    elif p.tool=="2":
+        PATHS=literal_eval(p.source.as_string() if p.source else p.paths)
+    elif p.tool=="1":
         raw=p.source.as_string() if p.source and not TEXT.strip() else p.grid
         GRID=literal_eval(raw) if raw.strip().startswith("[") else raw.strip().replace("/",chr(10)).splitlines()
         PALETTE={"R":(1,0,0),"W":(1,1,1),"B":(0,.15,1),"G":(0,1,0),"Y":(1,.65,0),"#":COLOR,"1":COLOR}
@@ -385,14 +319,6 @@ def engine1(p,preview,wm,drawing=None):
         if not issues:
             issues.append(str(message))
 
-    def safe(fn):
-        try:
-            fn()
-        except Exception as exc:
-            stop(str(exc) or type(exc).__name__)
-        if issues:
-            show(["Stopped | Check settings",issues[0][:110]])
-
     def plane_point(x, y):
         if PLANE == "XZ":
             return x, 0, y
@@ -458,6 +384,14 @@ def engine1(p,preview,wm,drawing=None):
         if TARGET and COUNT != 0:
             COUNT = goal
         result = build()
+        if hasattr(result,"send"):
+            initial=(scene.frame_current,scene.frame_subframe,scene.rcsa_drones_collection)
+            watched=list(coll.all_objects) if coll else []
+            before=signature(scene,watched)
+            result=yield from result
+            if (initial!=(scene.frame_current,scene.frame_subframe,scene.rcsa_drones_collection)
+                    or (coll and watched!=list(coll.all_objects)) or before!=signature(scene,watched)):
+                return stop("Scene changed. Run again.")
         if not result or issues:
             return
         coords, colors = result
@@ -485,12 +419,6 @@ def engine1(p,preview,wm,drawing=None):
         if not math.isfinite(MIN_DISTANCE) or MIN_DISTANCE<0:
             return stop("MIN_DISTANCE must be zero or positive")
         if MIN_DISTANCE and n>1:
-            def nearest(q):
-                best = float("inf")
-                for i in range(1,len(q)):
-                    diff=q[:i]-q[i]
-                    best=min(best,float(np.einsum("ij,ij->i",diff,diff).min()))
-                return math.sqrt(best)
             gap=nearest(p)
             if gap<=1e-10:
                 return stop("Overlapping points. Adjust source first.")
@@ -522,7 +450,7 @@ def engine1(p,preview,wm,drawing=None):
                 return stop("Too large for area. Adjust layout, spacing or orientation.")
             summary+=f" | Area adjusted ({outside} outside before)"
         if selected_mode:
-            return selection.apply(scene, old, untouched, p, CHECK_ONLY, show)
+            return (yield from selection.apply(scene, old, untouched, p, CHECK_ONLY, show))
         existing=[tuple(o.matrix_world.translation) for o in preserved]
         if CHECK_ONLY:
             return show(["Preview",summary]+stats(existing+list(p),[o.name for o in preserved]+list(range(1,n+1))))
@@ -546,44 +474,72 @@ def engine1(p,preview,wm,drawing=None):
             return {fc.data_path for layer in ad.action.layers for strip in layer.strips
                     for bag in strip.channelbags if bag.slot_handle==ad.action_slot_handle
                     for fc in bag.fcurves if len(fc.keyframe_points)}
-        if KEYFRAME and frame>0:
-            for obj in keep:
-                animated=keyed_paths(obj)
-                for path in paths:
-                    if path not in animated:
-                        if not obj.keyframe_insert(data_path=path,frame=0):
-                            return stop("Cannot store initial pose for "+obj.name)
-        if coll:
-            scene.rcsa_drones_collection=coll
-        made=[]
-        for _ in range(missing):
-            result=bpy.ops.rcsa.add_planning_sphere()
-            obj=ctx.active_object
-            if 'FINISHED' not in result or obj is None or not obj.rcsa.is_drone:
-                return stop("Create Drone interrupted. Check the folder.")
-            made.append(obj)
-        drones=keep+made
-        for obj,xyz,color in zip(drones,p,rgb):
-            obj.location=xyz
-            obj.scale=(RADIUS,)*3
-            rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
-            if KEYFRAME:
-                for path in paths:
-                    if not obj.keyframe_insert(data_path=path,frame=frame):
-                        return stop("Cannot key "+obj.name+" / "+path)
-        for obj in extra:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        ctx.view_layer.update()
-        actual=[o for o in scene.rcsa_drones_collection.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
-        if set(actual)!=set(preserved+drones):
-            return stop("Check folder total")
+
+        import bmesh
+        from RCSA_UI_Design_V1 import rcsa_setup_fast_preview_material, rcsa_reset_velocity_cache
+        previous = scene.rcsa_drones_collection
+        new_folder = coll is None
+        with jobs.Transaction() as tx:
+            try:
+                if new_folder:
+                    coll = bpy.data.collections.new("Drones")
+                    scene.collection.children.link(coll)
+                scene.rcsa_drones_collection = coll
+                if missing:
+                    tx.mesh = bpy.data.meshes.new("Formation sphere")
+                    mesh = bmesh.new()
+                    try:
+                        bmesh.ops.create_icosphere(mesh,subdivisions=2,radius=1)
+                        mesh.to_mesh(tx.mesh)
+                    finally:
+                        mesh.free()
+                for index,(xyz,color) in enumerate(zip(p,rgb)):
+                    if frame != scene.frame_current or scene.rcsa_drones_collection != coll:
+                        raise ValueError("Scene changed during Apply")
+                    if index<len(keep):
+                        obj=keep[index]
+                        tx.edit(obj,KEYFRAME)
+                        if KEYFRAME and frame>0:
+                            animated=keyed_paths(obj)
+                            for path in paths:
+                                if path not in animated and not obj.keyframe_insert(data_path=path,frame=0):
+                                    raise ValueError("Cannot store initial pose for "+obj.name)
+                    else:
+                        obj=bpy.data.objects.new(f"Drone {len(preserved)+index+1}",tx.mesh)
+                        tx.created.append(obj)
+                        if len(tx.created)==1:
+                            rcsa_setup_fast_preview_material([obj])
+                        coll.objects.link(obj)
+                    obj.location=xyz
+                    obj.scale=(RADIUS,)*3
+                    rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
+                    if KEYFRAME:
+                        for path in paths:
+                            if not obj.keyframe_insert(data_path=path,frame=frame):
+                                raise RuntimeError("Cannot key "+obj.name+" / "+path)
+                    if index%24==0:
+                        yield f"Applying {index+1}/{n}",.15+.8*(index+1)/n
+                drones=keep+tx.created
+                ctx.view_layer.update()
+                actual=[o for o in coll.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
+                if set(actual)!=set(preserved+drones+extra):
+                    raise ValueError("Drones collection changed")
+                final = preserved+drones
+                summary_lines = stats([tuple(o.matrix_world.translation) for o in final],[o.name for o in final])
+                rcsa_reset_velocity_cache()
+                if extra:
+                    bpy.data.batch_remove(ids=extra)
+                tx.committed=True
+            finally:
+                if not tx.committed:
+                    scene.rcsa_drones_collection=previous
+                    if new_folder and coll:
+                        bpy.data.collections.remove(coll)
         bpy.ops.object.select_all(action='DESELECT')
         for obj in drones:
-            if obj.visible_get():
-                obj.select_set(True)
-        if drones[-1].visible_get():
-            ctx.view_layer.objects.active=drones[-1]
-        show([summary]+stats([tuple(o.matrix_world.translation) for o in actual],[o.name for o in actual]))
+            obj.select_set(True)
+        ctx.view_layer.objects.active=drones[-1]
+        show([summary]+summary_lines)
 
     def spread(samples, count, keep=0):
         """เลือกจุดที่ห่างจากชุดที่เลือกไว้มากที่สุดในแต่ละรอบ"""
@@ -606,8 +562,12 @@ def engine1(p,preview,wm,drawing=None):
         for i in range(count):
             idx = int(forced[i]) if i<len(forced) else (first if i==0 else int(d.argmax()))
             chosen.append(idx)
-            dx = q - q[idx]
-            np.minimum(d,np.einsum('ij,ij->i',dx,dx),out=d)
+            for offset in range(0,len(q),65536):
+                section=slice(offset,offset+65536)
+                dx = q[section] - q[idx]
+                np.minimum(d[section],np.einsum('ij,ij->i',dx,dx),out=d[section])
+            if i%4==0:
+                yield f"Sampling points {i+1}/{count}",.02+.12*(i+1)/count
             d[idx] = -1
         return ids[chosen]
 
@@ -633,7 +593,7 @@ def engine1(p,preview,wm,drawing=None):
         "8":[14,17,17,14,17,17,14], "9":[14,17,17,15,1,1,14],
         " ":[0]*7, "-":[0,0,0,31,0,0,0], "+":[0,4,4,31,4,4,0]
     }
-    def build():
+    def grid():
         nonlocal GRID
         if TEXT.strip():
             if any(c not in FONT for c in TEXT.upper()):
@@ -658,7 +618,7 @@ def engine1(p,preview,wm,drawing=None):
                 colors.append(PALETTE[ch])
         if TARGET and points and len(points)!=COUNT:
             if len(points)>COUNT:
-                ids = spread(points,COUNT)
+                ids = yield from spread(points,COUNT)
                 return np.array(points)[ids], np.array(colors)[ids]
             # วางจุดย่อยภายในช่องสีเดิม แล้วเลือกให้กระจายทั่วภาพ
             n = math.ceil(math.sqrt(COUNT/len(points))) * 3
@@ -667,266 +627,9 @@ def engine1(p,preview,wm,drawing=None):
             cloud = (np.array(points)[:,None,:]+np.array(offsets)).reshape(-1,3)
             samples = np.vstack([points,cloud])
             shades = np.vstack([colors,np.repeat(colors,n*n,axis=0)])
-            ids = spread(samples,COUNT,keep=len(points))
+            ids = yield from spread(samples,COUNT,keep=len(points))
             return samples[ids],shades[ids]
         return points, colors
-
-    if drawing is not None:
-        safe(lambda: run(lambda: ([r[0] for r in drawing],[r[1] for r in drawing])))
-    else:
-        safe(lambda: run(build))
-
-
-def engine2(p,preview,wm):
-    TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
-    APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
-    MAX_NEW,RADIUS,AS_IS=p.maximum,p.radius,p.tool=="5" and p.as_is
-    CENTER,COLOR,PLANE=tuple(p.center),tuple(p.color),p.plane
-    SIZE,SIDES,TURNS,SHAPE=p.size,p.sides,p.turns,p.shape
-    COUNT=0 if p.tool=="2" and p.points else p.count
-    UNIT,SPACING,TEXT=p.unit,p.spacing,p.text
-    FILE,BACKGROUND,THRESHOLD=p.file,p.background,p.threshold
-    MIN_PIXELS,USE_IMAGE_COLOR=p.pixels,p.image_color
-    MODE=p.model_mode if p.tool=="5" else p.image_mode
-    PATHS=literal_eval(p.source.as_string() if p.source else p.paths)
-    def show(lines):
-        wm.formation_status=" | ".join(lines)
-        print(wm.formation_status)
-
-    def stats(points, labels):
-        scene = bpy.context.scene
-        p = np.asarray(points, dtype=float)
-        lo, hi = p.min(axis=0), p.max(axis=0)
-        lines = [f"{a}  {x:.2f} ... {y:.2f}" for a, x, y in zip("XYZ", lo, hi)]
-        box=FlightBox(scene)
-        lines.append(box.error or f"Outside area incl. margin: {box.outside(p)}")
-        if len(p) > 1:
-            threshold = MIN_DISTANCE or scene.rcsa_safety_prox_dist
-            lines.append(f"Spacing setting {threshold:g} m | RCSA {scene.rcsa_safety_prox_dist:g} m")
-            best = float('inf')
-            close = 0
-            for i in range(1, len(p)):
-                diff = p[:i] - p[i]
-                d2 = np.einsum("ij,ij->i", diff, diff)
-                j = int(d2.argmin())
-                close += int(np.count_nonzero(d2 < max(0, threshold-0.00001)**2))
-                if d2[j] < best:
-                    best, pair = d2[j], (labels[j], labels[i])
-            dist = math.sqrt(best)
-            lines += [f"Nearest  {dist:.4f} m    {pair[0]} / {pair[1]}",
-                      f"Pairs below {threshold:.2f} m   {close}"]
-            if close and dist > 0.00001:
-                lines.append(f"Scale for spacing alone: x{math.ceil(100*threshold/dist)/100:.2f} or more")
-            elif close:
-                lines.append("Overlapping points: check the source.")
-        return lines
-
-
-    issues=[]
-    def stop(message):
-        if not issues:
-            issues.append(str(message))
-
-    def safe(fn):
-        try:
-            fn()
-        except Exception as exc:
-            stop(str(exc) or type(exc).__name__)
-        if issues:
-            show(["Stopped | Check settings",issues[0][:110]])
-
-    def plane_point(x, y):
-        if PLANE == "XZ":
-            return x, 0, y
-        if PLANE == "XY":
-            return x, y, 0
-        return stop("PLANE must be XZ or XY")
-
-
-    def fit(points, size):
-        p = np.asarray(points, dtype=float)
-        if len(p) == 0 or size <= 0:
-            return stop("Need points and positive SIZE")
-        delta = p.max(axis=0) - p.min(axis=0)
-        return (p - (p.min(axis=0) + delta/2)) * (size / (delta.max() or 1))
-
-
-    def run(build):
-        ctx = bpy.context
-        if ctx.mode != 'OBJECT':
-            return stop("Switch to Object Mode first")
-        if 'add_planning_sphere' not in dir(bpy.ops.rcsa):
-            return stop("Enable RCSA UI Design V.1.1 (EDU) in Preferences")
-        from RCSA_UI_Design_V1 import rcsa_prepare_created_drone
-        if RADIUS <= 0:
-            return stop("RADIUS must be positive")
-        scene = ctx.scene
-        folders = [c for c in bpy.data.collections if c.name == 'Drones' or c.name.startswith('Drones.')]
-        coll = scene.rcsa_drones_collection
-        if coll is None:
-            if len(folders)>1:
-                return stop("Choose one RCSA Target Folder first")
-            coll = folders[0] if folders else None
-        if coll and (coll not in folders or coll not in list(scene.collection.children_recursive)):
-            return stop("Use a Drones folder in the current scene")
-        if coll and (coll.hide_viewport or coll.hide_select or coll.library):
-            return stop("Enable and unlock the Drones folder")
-        if coll:
-            def visible(layer):
-                if layer.exclude or layer.hide_viewport:
-                    return False
-                return layer.collection == coll or any(visible(x) for x in layer.children)
-            if not visible(ctx.view_layer.layer_collection):
-                return stop("Show Drones in this View Layer first")
-        old = list(coll.all_objects) if coll else []
-        import re
-        def order(o):
-            m = re.search(r"\d+",o.name)
-            return (int(m.group()) if m else -1, o.name)
-        old = sorted([o for o in old if getattr(getattr(o,"rcsa",None),"is_drone",False)],key=order)
-        nonlocal COUNT, TARGET, APPEND
-        settings = scene.formation_kit
-        selected_mode = settings.selected_only and settings.tool in {"1","2","3","4","5"}
-        if selected_mode:
-            old, untouched = selection.partition(ctx, old)
-            TARGET = len(old)
-            APPEND = False
-        if type(TARGET) is not int or TARGET<0:
-            return stop("Check TARGET")
-        preserved = old if APPEND else []
-        if APPEND:
-            old=[]
-        goal=TARGET
-        if TARGET and COUNT != 0:
-            COUNT = goal
-        result = build()
-        if not result or issues:
-            return
-        coords, colors = result
-        if not len(coords):
-            return stop("No points. Check input.")
-        p = np.asarray(coords, dtype=float) + np.asarray(CENTER, dtype=float)
-        if p.shape != (len(coords), 3) or not np.isfinite(p).all():
-            return stop("Invalid XYZ positions")
-        if colors is None:
-            colors = [COLOR]*len(p)
-        rgb = np.asarray(colors, dtype=float)
-        if rgb.shape != p.shape or not np.isfinite(rgb).all() or rgb.min()<0 or rgb.max()>1:
-            return stop("Use RGB values between 0 and 1")
-        n=len(p)
-        if TARGET and n!=goal:
-            return stop(f"Fixed source has {n} points. Need {goal}. Change mode or source.")
-        keep = old[:n]
-        extra = old[n:]
-        missing = n-len(keep)
-        summary = f"Reuse {len(keep)} | Add {missing} | Remove {len(extra)} | Total {n}"
-        if APPEND:
-            summary=f"Keep {len(preserved)} | Add {n} | Total {len(preserved)+n}"
-        if MAX_NEW and missing>MAX_NEW:
-            return stop("Check MAX_NEW")
-        if not math.isfinite(MIN_DISTANCE) or MIN_DISTANCE<0:
-            return stop("MIN_DISTANCE must be zero or positive")
-        if MIN_DISTANCE and n>1:
-            def nearest(q):
-                best = float("inf")
-                for i in range(1,len(q)):
-                    diff=q[:i]-q[i]
-                    best=min(best,float(np.einsum("ij,ij->i",diff,diff).min()))
-                return math.sqrt(best)
-            gap=nearest(p)
-            if gap<=1e-10:
-                return stop("Overlapping points. Adjust source first.")
-            anchor=np.asarray(CENTER,dtype=float)
-            if AS_IS:
-                anchor=(p.min(axis=0)+p.max(axis=0))/2
-            offset=p-anchor
-            scale=MIN_DISTANCE/gap
-            for attempt in range(5):
-                p=(anchor+offset*scale).astype(np.float32).astype(float)
-                actual=nearest(p)
-                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.00005:
-                    break
-                if actual<=0 or not np.isfinite(actual):
-                    return stop("Check distances and coordinates")
-                scale*=(MIN_DISTANCE+0.000005*(attempt+1))/actual
-            else:
-                return stop("Cannot match spacing at these coordinates.")
-        ctx.view_layer.update()
-        if selected_mode and settings.selection_center and not AS_IS:
-            center = np.array([tuple(o.matrix_world.translation) for o in old]).mean(0)
-            p = p - p.mean(0) + center
-        box=FlightBox(scene)
-        if box.error: return stop(box.error)
-        outside=box.outside(p)
-        if outside:
-            p=box.fit_pose(p,MIN_DISTANCE)
-            if p is None or box.outside(p):
-                return stop("Too large for area. Adjust layout, spacing or orientation.")
-            summary+=f" | Area adjusted ({outside} outside before)"
-        if selected_mode:
-            return selection.apply(scene, old, untouched, p, CHECK_ONLY, show)
-        existing=[tuple(o.matrix_world.translation) for o in preserved]
-        if CHECK_ONLY:
-            return show(["Preview",summary]+stats(existing+list(p),[o.name for o in preserved]+list(range(1,n+1))))
-        if existing:
-            q=np.asarray(existing)
-            for point in p.astype(np.float32):
-                gap=float(np.linalg.norm(q-point,axis=1).min())
-                if gap<max(1e-7,MIN_DISTANCE-1e-6):
-                    summary += " | WARNING: groups too close"
-                    break
-        if any(len(o.users_collection)!=1 or len(o.users_scene)!=1 or o.library or o.parent or o.children or o.constraints for o in old):
-            return stop("Shared or linked drones, parents or constraints. Check folder first.")
-        frame=scene.frame_current
-        if KEYFRAME and frame!=0 and old and len(old)!=n:
-            return stop("Keep the same TARGET across frames. Changing object count affects every frame.")
-        paths=("location","scale","color")
-        def keyed_paths(obj):
-            ad=obj.animation_data
-            if not ad or not ad.action:
-                return set()
-            return {fc.data_path for layer in ad.action.layers for strip in layer.strips
-                    for bag in strip.channelbags if bag.slot_handle==ad.action_slot_handle
-                    for fc in bag.fcurves if len(fc.keyframe_points)}
-        if KEYFRAME and frame>0:
-            for obj in keep:
-                animated=keyed_paths(obj)
-                for path in paths:
-                    if path not in animated:
-                        if not obj.keyframe_insert(data_path=path,frame=0):
-                            return stop("Cannot store initial pose for "+obj.name)
-        if coll:
-            scene.rcsa_drones_collection=coll
-        made=[]
-        for _ in range(missing):
-            result=bpy.ops.rcsa.add_planning_sphere()
-            obj=ctx.active_object
-            if 'FINISHED' not in result or obj is None or not obj.rcsa.is_drone:
-                return stop("Create Drone interrupted. Check the folder.")
-            made.append(obj)
-        drones=keep+made
-        for obj,xyz,color in zip(drones,p,rgb):
-            obj.location=xyz
-            obj.scale=(RADIUS,)*3
-            rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
-            if KEYFRAME:
-                for path in paths:
-                    if not obj.keyframe_insert(data_path=path,frame=frame):
-                        return stop("Cannot key "+obj.name+" / "+path)
-        for obj in extra:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        ctx.view_layer.update()
-        actual=[o for o in scene.rcsa_drones_collection.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
-        if set(actual)!=set(preserved+drones):
-            return stop("Check folder total")
-        bpy.ops.object.select_all(action='DESELECT')
-        for obj in drones:
-            if obj.visible_get():
-                obj.select_set(True)
-        if drones[-1].visible_get():
-            ctx.view_layer.objects.active=drones[-1]
-        show([summary]+stats([tuple(o.matrix_world.translation) for o in actual],[o.name for o in actual]))
-
     def distribute(paths, count):
         """เก็บทุกมุม ใช้จุดร่วมครั้งเดียว แล้วแบ่งด้านที่มีช่วงห่างมากที่สุดก่อน"""
         import heapq
@@ -963,290 +666,11 @@ def engine2(p,preview,wm):
             return stop("Lines overlap. Split each line at the shared intersection or remove duplicate segments.")
         return points
 
-    def build():
+    def lines_xyz():
         if UNIT <= 0:
             return stop("UNIT must be positive")
         paths = [[plane_point(*p) if len(p)==2 else p for p in line] for line in PATHS]
         return np.array(distribute(paths, COUNT)) * UNIT, None
-
-    safe(lambda: run(build))
-
-
-def engine3(p,preview,wm):
-    TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
-    APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
-    MAX_NEW,RADIUS,AS_IS=p.maximum,p.radius,p.tool=="5" and p.as_is
-    CENTER,COLOR,PLANE=tuple(p.center),tuple(p.color),p.plane
-    SIZE,SIDES,TURNS,SHAPE=p.size,p.sides,p.turns,p.shape
-    COUNT=0 if p.tool=="2" and p.points else p.count
-    UNIT,SPACING,TEXT=p.unit,p.spacing,p.text
-    FILE,BACKGROUND,THRESHOLD=p.file,p.background,p.threshold
-    MIN_PIXELS,USE_IMAGE_COLOR=p.pixels,p.image_color
-    MODE=p.model_mode if p.tool=="5" else p.image_mode
-    def show(lines):
-        wm.formation_status=" | ".join(lines)
-        print(wm.formation_status)
-
-    def stats(points, labels):
-        scene = bpy.context.scene
-        p = np.asarray(points, dtype=float)
-        lo, hi = p.min(axis=0), p.max(axis=0)
-        lines = [f"{a}  {x:.2f} ... {y:.2f}" for a, x, y in zip("XYZ", lo, hi)]
-        box=FlightBox(scene)
-        lines.append(box.error or f"Outside area incl. margin: {box.outside(p)}")
-        if len(p) > 1:
-            threshold = MIN_DISTANCE or scene.rcsa_safety_prox_dist
-            lines.append(f"Spacing setting {threshold:g} m | RCSA {scene.rcsa_safety_prox_dist:g} m")
-            best = float('inf')
-            close = 0
-            for i in range(1, len(p)):
-                diff = p[:i] - p[i]
-                d2 = np.einsum("ij,ij->i", diff, diff)
-                j = int(d2.argmin())
-                close += int(np.count_nonzero(d2 < max(0, threshold-0.00001)**2))
-                if d2[j] < best:
-                    best, pair = d2[j], (labels[j], labels[i])
-            dist = math.sqrt(best)
-            lines += [f"Nearest  {dist:.4f} m    {pair[0]} / {pair[1]}",
-                      f"Pairs below {threshold:.2f} m   {close}"]
-            if close and dist > 0.00001:
-                lines.append(f"Scale for spacing alone: x{math.ceil(100*threshold/dist)/100:.2f} or more")
-            elif close:
-                lines.append("Overlapping points: check the source.")
-        return lines
-
-
-    issues=[]
-    def stop(message):
-        if not issues:
-            issues.append(str(message))
-
-    def safe(fn):
-        try:
-            fn()
-        except Exception as exc:
-            stop(str(exc) or type(exc).__name__)
-        if issues:
-            show(["Stopped | Check settings",issues[0][:110]])
-
-    def plane_point(x, y):
-        if PLANE == "XZ":
-            return x, 0, y
-        if PLANE == "XY":
-            return x, y, 0
-        return stop("PLANE must be XZ or XY")
-
-
-    def fit(points, size):
-        p = np.asarray(points, dtype=float)
-        if len(p) == 0 or size <= 0:
-            return stop("Need points and positive SIZE")
-        delta = p.max(axis=0) - p.min(axis=0)
-        return (p - (p.min(axis=0) + delta/2)) * (size / (delta.max() or 1))
-
-
-    def run(build):
-        ctx = bpy.context
-        if ctx.mode != 'OBJECT':
-            return stop("Switch to Object Mode first")
-        if 'add_planning_sphere' not in dir(bpy.ops.rcsa):
-            return stop("Enable RCSA UI Design V.1.1 (EDU) in Preferences")
-        from RCSA_UI_Design_V1 import rcsa_prepare_created_drone
-        if RADIUS <= 0:
-            return stop("RADIUS must be positive")
-        scene = ctx.scene
-        folders = [c for c in bpy.data.collections if c.name == 'Drones' or c.name.startswith('Drones.')]
-        coll = scene.rcsa_drones_collection
-        if coll is None:
-            if len(folders)>1:
-                return stop("Choose one RCSA Target Folder first")
-            coll = folders[0] if folders else None
-        if coll and (coll not in folders or coll not in list(scene.collection.children_recursive)):
-            return stop("Use a Drones folder in the current scene")
-        if coll and (coll.hide_viewport or coll.hide_select or coll.library):
-            return stop("Enable and unlock the Drones folder")
-        if coll:
-            def visible(layer):
-                if layer.exclude or layer.hide_viewport:
-                    return False
-                return layer.collection == coll or any(visible(x) for x in layer.children)
-            if not visible(ctx.view_layer.layer_collection):
-                return stop("Show Drones in this View Layer first")
-        old = list(coll.all_objects) if coll else []
-        import re
-        def order(o):
-            m = re.search(r"\d+",o.name)
-            return (int(m.group()) if m else -1, o.name)
-        old = sorted([o for o in old if getattr(getattr(o,"rcsa",None),"is_drone",False)],key=order)
-        nonlocal COUNT, TARGET, APPEND
-        settings = scene.formation_kit
-        selected_mode = settings.selected_only and settings.tool in {"1","2","3","4","5"}
-        if selected_mode:
-            old, untouched = selection.partition(ctx, old)
-            TARGET = len(old)
-            APPEND = False
-        if type(TARGET) is not int or TARGET<0:
-            return stop("Check TARGET")
-        preserved = old if APPEND else []
-        if APPEND:
-            old=[]
-        goal=TARGET
-        if TARGET and COUNT != 0:
-            COUNT = goal
-        result = build()
-        if not result or issues:
-            return
-        coords, colors = result
-        if not len(coords):
-            return stop("No points. Check input.")
-        p = np.asarray(coords, dtype=float) + np.asarray(CENTER, dtype=float)
-        if p.shape != (len(coords), 3) or not np.isfinite(p).all():
-            return stop("Invalid XYZ positions")
-        if colors is None:
-            colors = [COLOR]*len(p)
-        rgb = np.asarray(colors, dtype=float)
-        if rgb.shape != p.shape or not np.isfinite(rgb).all() or rgb.min()<0 or rgb.max()>1:
-            return stop("Use RGB values between 0 and 1")
-        n=len(p)
-        if TARGET and n!=goal:
-            return stop(f"Fixed source has {n} points. Need {goal}. Change mode or source.")
-        keep = old[:n]
-        extra = old[n:]
-        missing = n-len(keep)
-        summary = f"Reuse {len(keep)} | Add {missing} | Remove {len(extra)} | Total {n}"
-        if APPEND:
-            summary=f"Keep {len(preserved)} | Add {n} | Total {len(preserved)+n}"
-        if MAX_NEW and missing>MAX_NEW:
-            return stop("Check MAX_NEW")
-        if not math.isfinite(MIN_DISTANCE) or MIN_DISTANCE<0:
-            return stop("MIN_DISTANCE must be zero or positive")
-        if MIN_DISTANCE and n>1:
-            def nearest(q):
-                best = float("inf")
-                for i in range(1,len(q)):
-                    diff=q[:i]-q[i]
-                    best=min(best,float(np.einsum("ij,ij->i",diff,diff).min()))
-                return math.sqrt(best)
-            gap=nearest(p)
-            if gap<=1e-10:
-                return stop("Overlapping points. Adjust source first.")
-            anchor=np.asarray(CENTER,dtype=float)
-            if AS_IS:
-                anchor=(p.min(axis=0)+p.max(axis=0))/2
-            offset=p-anchor
-            scale=MIN_DISTANCE/gap
-            for attempt in range(5):
-                p=(anchor+offset*scale).astype(np.float32).astype(float)
-                actual=nearest(p)
-                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.00005:
-                    break
-                if actual<=0 or not np.isfinite(actual):
-                    return stop("Check distances and coordinates")
-                scale*=(MIN_DISTANCE+0.000005*(attempt+1))/actual
-            else:
-                return stop("Cannot match spacing at these coordinates.")
-        ctx.view_layer.update()
-        if selected_mode and settings.selection_center and not AS_IS:
-            center = np.array([tuple(o.matrix_world.translation) for o in old]).mean(0)
-            p = p - p.mean(0) + center
-        box=FlightBox(scene)
-        if box.error: return stop(box.error)
-        outside=box.outside(p)
-        if outside:
-            p=box.fit_pose(p,MIN_DISTANCE)
-            if p is None or box.outside(p):
-                return stop("Too large for area. Adjust layout, spacing or orientation.")
-            summary+=f" | Area adjusted ({outside} outside before)"
-        if selected_mode:
-            return selection.apply(scene, old, untouched, p, CHECK_ONLY, show)
-        existing=[tuple(o.matrix_world.translation) for o in preserved]
-        if CHECK_ONLY:
-            return show(["Preview",summary]+stats(existing+list(p),[o.name for o in preserved]+list(range(1,n+1))))
-        if existing:
-            q=np.asarray(existing)
-            for point in p.astype(np.float32):
-                gap=float(np.linalg.norm(q-point,axis=1).min())
-                if gap<max(1e-7,MIN_DISTANCE-1e-6):
-                    summary += " | WARNING: groups too close"
-                    break
-        if any(len(o.users_collection)!=1 or len(o.users_scene)!=1 or o.library or o.parent or o.children or o.constraints for o in old):
-            return stop("Shared or linked drones, parents or constraints. Check folder first.")
-        frame=scene.frame_current
-        if KEYFRAME and frame!=0 and old and len(old)!=n:
-            return stop("Keep the same TARGET across frames. Changing object count affects every frame.")
-        paths=("location","scale","color")
-        def keyed_paths(obj):
-            ad=obj.animation_data
-            if not ad or not ad.action:
-                return set()
-            return {fc.data_path for layer in ad.action.layers for strip in layer.strips
-                    for bag in strip.channelbags if bag.slot_handle==ad.action_slot_handle
-                    for fc in bag.fcurves if len(fc.keyframe_points)}
-        if KEYFRAME and frame>0:
-            for obj in keep:
-                animated=keyed_paths(obj)
-                for path in paths:
-                    if path not in animated:
-                        if not obj.keyframe_insert(data_path=path,frame=0):
-                            return stop("Cannot store initial pose for "+obj.name)
-        if coll:
-            scene.rcsa_drones_collection=coll
-        made=[]
-        for _ in range(missing):
-            result=bpy.ops.rcsa.add_planning_sphere()
-            obj=ctx.active_object
-            if 'FINISHED' not in result or obj is None or not obj.rcsa.is_drone:
-                return stop("Create Drone interrupted. Check the folder.")
-            made.append(obj)
-        drones=keep+made
-        for obj,xyz,color in zip(drones,p,rgb):
-            obj.location=xyz
-            obj.scale=(RADIUS,)*3
-            rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
-            if KEYFRAME:
-                for path in paths:
-                    if not obj.keyframe_insert(data_path=path,frame=frame):
-                        return stop("Cannot key "+obj.name+" / "+path)
-        for obj in extra:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        ctx.view_layer.update()
-        actual=[o for o in scene.rcsa_drones_collection.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
-        if set(actual)!=set(preserved+drones):
-            return stop("Check folder total")
-        bpy.ops.object.select_all(action='DESELECT')
-        for obj in drones:
-            if obj.visible_get():
-                obj.select_set(True)
-        if drones[-1].visible_get():
-            ctx.view_layer.objects.active=drones[-1]
-        show([summary]+stats([tuple(o.matrix_world.translation) for o in actual],[o.name for o in actual]))
-
-    def spread(samples, count, keep=0):
-        """เลือกจุดที่ห่างจากชุดที่เลือกไว้มากที่สุดในแต่ละรอบ"""
-        p = np.asarray(samples, dtype=float)
-        if not len(p) or count < 1:
-            return stop("Need a non-empty source and positive COUNT")
-        _, ids = np.unique(p.round(7),axis=0,return_index=True)
-        ids.sort()
-        if len(ids) < count:
-            return stop(f"Only {len(ids)} candidate points. Lower COUNT or use a more detailed source.")
-        if len(ids) == count:
-            return ids
-        q = p[ids]
-        if np.count_nonzero(ids<keep) > count:
-            keep = 0
-        forced = list(np.flatnonzero(ids<keep))
-        d = np.full(len(q),np.inf)
-        chosen = []
-        first = int(np.argmax(np.sum((q-q.mean(axis=0))**2,axis=1)))
-        for i in range(count):
-            idx = int(forced[i]) if i<len(forced) else (first if i==0 else int(d.argmax()))
-            chosen.append(idx)
-            dx = q - q[idx]
-            np.minimum(d,np.einsum('ij,ij->i',dx,dx),out=d)
-            d[idx] = -1
-        return ids[chosen]
-
     def load_pixels():
         import os
         if FILE:
@@ -1322,7 +746,7 @@ def engine3(p,preview,wm):
         return dots[:,:2],dots[:,2:]
 
 
-    def build():
+    def image():
         rgba,srgb = load_pixels()
         rgb = rgba[:,:,:3]
         alpha = rgba[:,:,3]
@@ -1356,7 +780,7 @@ def engine3(p,preview,wm):
                 ids = rng.choice(len(x),max(60000,COUNT*8),replace=False)
                 x,y = x[ids],y[ids]
             xy = np.column_stack((x,y))
-            ids = spread(xy,COUNT)
+            ids = yield from spread(xy,COUNT)
             xy,colors = xy[ids],rgb[y[ids],x[ids]]
         else:
             return stop("Choose EDGE, FILL or DOTS")
@@ -1365,295 +789,6 @@ def engine3(p,preview,wm):
         # Blender จัดพิกเซลจากล่างขึ้นบนอยู่แล้ว จึงไม่ต้องกลับภาพอีกครั้ง
         pts = [plane_point(*p) for p in fit(xy,SIZE)]
         return pts, np.clip(colors,0,1) if USE_IMAGE_COLOR else None
-
-    safe(lambda: run(build))
-
-
-def engine4(p,preview,wm):
-    TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
-    APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
-    MAX_NEW,RADIUS,AS_IS=p.maximum,p.radius,p.tool=="5" and p.as_is
-    CENTER,COLOR,PLANE=tuple(p.center),tuple(p.color),p.plane
-    SIZE,SIDES,TURNS,SHAPE=p.size,p.sides,p.turns,p.shape
-    COUNT=0 if p.tool=="2" and p.points else p.count
-    UNIT,SPACING,TEXT=p.unit,p.spacing,p.text
-    FILE,BACKGROUND,THRESHOLD=p.file,p.background,p.threshold
-    MIN_PIXELS,USE_IMAGE_COLOR=p.pixels,p.image_color
-    MODE=p.model_mode if p.tool=="5" else p.image_mode
-    def show(lines):
-        wm.formation_status=" | ".join(lines)
-        print(wm.formation_status)
-
-    def stats(points, labels):
-        scene = bpy.context.scene
-        p = np.asarray(points, dtype=float)
-        lo, hi = p.min(axis=0), p.max(axis=0)
-        lines = [f"{a}  {x:.2f} ... {y:.2f}" for a, x, y in zip("XYZ", lo, hi)]
-        box=FlightBox(scene)
-        lines.append(box.error or f"Outside area incl. margin: {box.outside(p)}")
-        if len(p) > 1:
-            threshold = MIN_DISTANCE or scene.rcsa_safety_prox_dist
-            lines.append(f"Spacing setting {threshold:g} m | RCSA {scene.rcsa_safety_prox_dist:g} m")
-            best = float('inf')
-            close = 0
-            for i in range(1, len(p)):
-                diff = p[:i] - p[i]
-                d2 = np.einsum("ij,ij->i", diff, diff)
-                j = int(d2.argmin())
-                close += int(np.count_nonzero(d2 < max(0, threshold-0.00001)**2))
-                if d2[j] < best:
-                    best, pair = d2[j], (labels[j], labels[i])
-            dist = math.sqrt(best)
-            lines += [f"Nearest  {dist:.4f} m    {pair[0]} / {pair[1]}",
-                      f"Pairs below {threshold:.2f} m   {close}"]
-            if close and dist > 0.00001:
-                lines.append(f"Scale for spacing alone: x{math.ceil(100*threshold/dist)/100:.2f} or more")
-            elif close:
-                lines.append("Overlapping points: check the source.")
-        return lines
-
-
-    issues=[]
-    def stop(message):
-        if not issues:
-            issues.append(str(message))
-
-    def safe(fn):
-        try:
-            fn()
-        except Exception as exc:
-            stop(str(exc) or type(exc).__name__)
-        if issues:
-            show(["Stopped | Check settings",issues[0][:110]])
-
-    def plane_point(x, y):
-        if PLANE == "XZ":
-            return x, 0, y
-        if PLANE == "XY":
-            return x, y, 0
-        return stop("PLANE must be XZ or XY")
-
-
-    def fit(points, size):
-        p = np.asarray(points, dtype=float)
-        if len(p) == 0 or size <= 0:
-            return stop("Need points and positive SIZE")
-        delta = p.max(axis=0) - p.min(axis=0)
-        return (p - (p.min(axis=0) + delta/2)) * (size / (delta.max() or 1))
-
-
-    def run(build):
-        ctx = bpy.context
-        if ctx.mode != 'OBJECT':
-            return stop("Switch to Object Mode first")
-        if 'add_planning_sphere' not in dir(bpy.ops.rcsa):
-            return stop("Enable RCSA UI Design V.1.1 (EDU) in Preferences")
-        from RCSA_UI_Design_V1 import rcsa_prepare_created_drone
-        if RADIUS <= 0:
-            return stop("RADIUS must be positive")
-        scene = ctx.scene
-        folders = [c for c in bpy.data.collections if c.name == 'Drones' or c.name.startswith('Drones.')]
-        coll = scene.rcsa_drones_collection
-        if coll is None:
-            if len(folders)>1:
-                return stop("Choose one RCSA Target Folder first")
-            coll = folders[0] if folders else None
-        if coll and (coll not in folders or coll not in list(scene.collection.children_recursive)):
-            return stop("Use a Drones folder in the current scene")
-        if coll and (coll.hide_viewport or coll.hide_select or coll.library):
-            return stop("Enable and unlock the Drones folder")
-        if coll:
-            def visible(layer):
-                if layer.exclude or layer.hide_viewport:
-                    return False
-                return layer.collection == coll or any(visible(x) for x in layer.children)
-            if not visible(ctx.view_layer.layer_collection):
-                return stop("Show Drones in this View Layer first")
-        old = list(coll.all_objects) if coll else []
-        import re
-        def order(o):
-            m = re.search(r"\d+",o.name)
-            return (int(m.group()) if m else -1, o.name)
-        old = sorted([o for o in old if getattr(getattr(o,"rcsa",None),"is_drone",False)],key=order)
-        nonlocal COUNT, TARGET, APPEND
-        settings = scene.formation_kit
-        selected_mode = settings.selected_only and settings.tool in {"1","2","3","4","5"}
-        if selected_mode:
-            old, untouched = selection.partition(ctx, old)
-            TARGET = len(old)
-            APPEND = False
-        if type(TARGET) is not int or TARGET<0:
-            return stop("Check TARGET")
-        preserved = old if APPEND else []
-        if APPEND:
-            old=[]
-        goal=TARGET
-        if TARGET and COUNT != 0:
-            COUNT = goal
-        result = build()
-        if not result or issues:
-            return
-        coords, colors = result
-        if not len(coords):
-            return stop("No points. Check input.")
-        p = np.asarray(coords, dtype=float) + np.asarray(CENTER, dtype=float)
-        if p.shape != (len(coords), 3) or not np.isfinite(p).all():
-            return stop("Invalid XYZ positions")
-        if colors is None:
-            colors = [COLOR]*len(p)
-        rgb = np.asarray(colors, dtype=float)
-        if rgb.shape != p.shape or not np.isfinite(rgb).all() or rgb.min()<0 or rgb.max()>1:
-            return stop("Use RGB values between 0 and 1")
-        n=len(p)
-        if TARGET and n!=goal:
-            return stop(f"Fixed source has {n} points. Need {goal}. Change mode or source.")
-        keep = old[:n]
-        extra = old[n:]
-        missing = n-len(keep)
-        summary = f"Reuse {len(keep)} | Add {missing} | Remove {len(extra)} | Total {n}"
-        if APPEND:
-            summary=f"Keep {len(preserved)} | Add {n} | Total {len(preserved)+n}"
-        if MAX_NEW and missing>MAX_NEW:
-            return stop("Check MAX_NEW")
-        if not math.isfinite(MIN_DISTANCE) or MIN_DISTANCE<0:
-            return stop("MIN_DISTANCE must be zero or positive")
-        if MIN_DISTANCE and n>1:
-            def nearest(q):
-                best = float("inf")
-                for i in range(1,len(q)):
-                    diff=q[:i]-q[i]
-                    best=min(best,float(np.einsum("ij,ij->i",diff,diff).min()))
-                return math.sqrt(best)
-            gap=nearest(p)
-            if gap<=1e-10:
-                return stop("Overlapping points. Adjust source first.")
-            anchor=np.asarray(CENTER,dtype=float)
-            if AS_IS:
-                anchor=(p.min(axis=0)+p.max(axis=0))/2
-            offset=p-anchor
-            scale=MIN_DISTANCE/gap
-            for attempt in range(5):
-                p=(anchor+offset*scale).astype(np.float32).astype(float)
-                actual=nearest(p)
-                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.00005:
-                    break
-                if actual<=0 or not np.isfinite(actual):
-                    return stop("Check distances and coordinates")
-                scale*=(MIN_DISTANCE+0.000005*(attempt+1))/actual
-            else:
-                return stop("Cannot match spacing at these coordinates.")
-        ctx.view_layer.update()
-        if selected_mode and settings.selection_center and not AS_IS:
-            center = np.array([tuple(o.matrix_world.translation) for o in old]).mean(0)
-            p = p - p.mean(0) + center
-        box=FlightBox(scene)
-        if box.error: return stop(box.error)
-        outside=box.outside(p)
-        if outside:
-            p=box.fit_pose(p,MIN_DISTANCE)
-            if p is None or box.outside(p):
-                return stop("Too large for area. Adjust layout, spacing or orientation.")
-            summary+=f" | Area adjusted ({outside} outside before)"
-        if selected_mode:
-            return selection.apply(scene, old, untouched, p, CHECK_ONLY, show)
-        existing=[tuple(o.matrix_world.translation) for o in preserved]
-        if CHECK_ONLY:
-            return show(["Preview",summary]+stats(existing+list(p),[o.name for o in preserved]+list(range(1,n+1))))
-        if existing:
-            q=np.asarray(existing)
-            for point in p.astype(np.float32):
-                gap=float(np.linalg.norm(q-point,axis=1).min())
-                if gap<max(1e-7,MIN_DISTANCE-1e-6):
-                    summary += " | WARNING: groups too close"
-                    break
-        if any(len(o.users_collection)!=1 or len(o.users_scene)!=1 or o.library or o.parent or o.children or o.constraints for o in old):
-            return stop("Shared or linked drones, parents or constraints. Check folder first.")
-        frame=scene.frame_current
-        if KEYFRAME and frame!=0 and old and len(old)!=n:
-            return stop("Keep the same TARGET across frames. Changing object count affects every frame.")
-        paths=("location","scale","color")
-        def keyed_paths(obj):
-            ad=obj.animation_data
-            if not ad or not ad.action:
-                return set()
-            return {fc.data_path for layer in ad.action.layers for strip in layer.strips
-                    for bag in strip.channelbags if bag.slot_handle==ad.action_slot_handle
-                    for fc in bag.fcurves if len(fc.keyframe_points)}
-        if KEYFRAME and frame>0:
-            for obj in keep:
-                animated=keyed_paths(obj)
-                for path in paths:
-                    if path not in animated:
-                        if not obj.keyframe_insert(data_path=path,frame=0):
-                            return stop("Cannot store initial pose for "+obj.name)
-        if coll:
-            scene.rcsa_drones_collection=coll
-        made=[]
-        for _ in range(missing):
-            result=bpy.ops.rcsa.add_planning_sphere()
-            obj=ctx.active_object
-            if 'FINISHED' not in result or obj is None or not obj.rcsa.is_drone:
-                return stop("Create Drone interrupted. Check the folder.")
-            made.append(obj)
-        drones=keep+made
-        for obj,xyz,color in zip(drones,p,rgb):
-            obj.location=xyz
-            obj.scale=(RADIUS,)*3
-            rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
-            if KEYFRAME:
-                for path in paths:
-                    if not obj.keyframe_insert(data_path=path,frame=frame):
-                        return stop("Cannot key "+obj.name+" / "+path)
-        for obj in extra:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        ctx.view_layer.update()
-        actual=[o for o in scene.rcsa_drones_collection.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
-        if set(actual)!=set(preserved+drones):
-            return stop("Check folder total")
-        bpy.ops.object.select_all(action='DESELECT')
-        for obj in drones:
-            if obj.visible_get():
-                obj.select_set(True)
-        if drones[-1].visible_get():
-            ctx.view_layer.objects.active=drones[-1]
-        show([summary]+stats([tuple(o.matrix_world.translation) for o in actual],[o.name for o in actual]))
-
-    def distribute(paths, count):
-        """เก็บทุกมุม ใช้จุดร่วมครั้งเดียว แล้วแบ่งด้านที่มีช่วงห่างมากที่สุดก่อน"""
-        import heapq
-        vertices = {}
-        segments = {}
-        for path in paths:
-            prev = None
-            for raw in path:
-                point = tuple(round(float(x), 8) for x in raw)
-                if len(point) != 3:
-                    return stop("Use triples for XYZ")
-                vertices[point] = None
-                if prev is not None and prev != point:
-                    segments[tuple(sorted((prev,point)))] = None
-                prev = point
-        if count == 0:
-            return list(vertices)
-        if count < len(vertices) or not segments:
-            return stop(f"Need COUNT >= {len(vertices)} and a line, or COUNT = 0")
-        edges = list(segments)
-        lengths = [math.dist(a,b) for a,b in edges]
-        heap = [(-d, i) for i,d in enumerate(lengths)]
-        heapq.heapify(heap)
-        splits = [1]*len(edges)
-        for _ in range(count-len(vertices)):
-            _,i = heapq.heappop(heap)
-            splits[i] += 1
-            heapq.heappush(heap, (-lengths[i]/splits[i], i))
-        points = list(vertices)
-        for (a,b),n in zip(edges, splits):
-            for k in range(1,n):
-                points.append(tuple(x+(y-x)*k/n for x,y in zip(a,b)))
-        if len({tuple(round(x,7) for x in p) for p in points}) < len(points):
-            return stop("Lines overlap. Split each line at the shared intersection or remove duplicate segments.")
-        return points
-
     def along(points,n,closed):
         p = np.asarray(points, dtype=float)
         if closed:
@@ -1663,7 +798,7 @@ def engine4(p,preview,wm):
         targets = np.linspace(0,s[-1],n,endpoint=not closed)
         return np.column_stack([np.interp(targets,s,axis) for axis in p.T])
 
-    def build():
+    def shape():
         from math import sin, cos, pi, sqrt, tau
         shape = SHAPE.strip().upper()
         if COUNT < 3 or SIDES < 3 or TURNS <= 0:
@@ -1723,322 +858,7 @@ def engine4(p,preview,wm):
         else:
             return stop("Unknown SHAPE. See list at top.")
         return fit(pts,SIZE), None
-
-    safe(lambda: run(build))
-
-
-def engine5(p,preview,wm):
-    TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
-    APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
-    MAX_NEW,RADIUS,AS_IS=p.maximum,p.radius,p.tool=="5" and p.as_is
-    CENTER,COLOR,PLANE=tuple(p.center),tuple(p.color),p.plane
-    SIZE,SIDES,TURNS,SHAPE=p.size,p.sides,p.turns,p.shape
-    COUNT=0 if p.tool=="2" and p.points else p.count
-    UNIT,SPACING,TEXT=p.unit,p.spacing,p.text
-    FILE,BACKGROUND,THRESHOLD=p.file,p.background,p.threshold
-    MIN_PIXELS,USE_IMAGE_COLOR=p.pixels,p.image_color
-    MODE=p.model_mode if p.tool=="5" else p.image_mode
-    def show(lines):
-        wm.formation_status=" | ".join(lines)
-        print(wm.formation_status)
-
-    def stats(points, labels):
-        scene = bpy.context.scene
-        p = np.asarray(points, dtype=float)
-        lo, hi = p.min(axis=0), p.max(axis=0)
-        lines = [f"{a}  {x:.2f} ... {y:.2f}" for a, x, y in zip("XYZ", lo, hi)]
-        box=FlightBox(scene)
-        lines.append(box.error or f"Outside area incl. margin: {box.outside(p)}")
-        if len(p) > 1:
-            threshold = MIN_DISTANCE or scene.rcsa_safety_prox_dist
-            lines.append(f"Spacing setting {threshold:g} m | RCSA {scene.rcsa_safety_prox_dist:g} m")
-            best = float('inf')
-            close = 0
-            for i in range(1, len(p)):
-                diff = p[:i] - p[i]
-                d2 = np.einsum("ij,ij->i", diff, diff)
-                j = int(d2.argmin())
-                close += int(np.count_nonzero(d2 < max(0, threshold-0.00001)**2))
-                if d2[j] < best:
-                    best, pair = d2[j], (labels[j], labels[i])
-            dist = math.sqrt(best)
-            lines += [f"Nearest  {dist:.4f} m    {pair[0]} / {pair[1]}",
-                      f"Pairs below {threshold:.2f} m   {close}"]
-            if close and dist > 0.00001:
-                lines.append(f"Scale for spacing alone: x{math.ceil(100*threshold/dist)/100:.2f} or more")
-            elif close:
-                lines.append("Overlapping points: check the source.")
-        return lines
-
-
-    issues=[]
-    def stop(message):
-        if not issues:
-            issues.append(str(message))
-
-    def safe(fn):
-        try:
-            fn()
-        except Exception as exc:
-            stop(str(exc) or type(exc).__name__)
-        if issues:
-            show(["Stopped | Check settings",issues[0][:110]])
-
-    def plane_point(x, y):
-        if PLANE == "XZ":
-            return x, 0, y
-        if PLANE == "XY":
-            return x, y, 0
-        return stop("PLANE must be XZ or XY")
-
-
-    def fit(points, size):
-        p = np.asarray(points, dtype=float)
-        if len(p) == 0 or size <= 0:
-            return stop("Need points and positive SIZE")
-        delta = p.max(axis=0) - p.min(axis=0)
-        return (p - (p.min(axis=0) + delta/2)) * (size / (delta.max() or 1))
-
-
-    def run(build):
-        ctx = bpy.context
-        if ctx.mode != 'OBJECT':
-            return stop("Switch to Object Mode first")
-        if 'add_planning_sphere' not in dir(bpy.ops.rcsa):
-            return stop("Enable RCSA UI Design V.1.1 (EDU) in Preferences")
-        from RCSA_UI_Design_V1 import rcsa_prepare_created_drone
-        if RADIUS <= 0:
-            return stop("RADIUS must be positive")
-        scene = ctx.scene
-        folders = [c for c in bpy.data.collections if c.name == 'Drones' or c.name.startswith('Drones.')]
-        coll = scene.rcsa_drones_collection
-        if coll is None:
-            if len(folders)>1:
-                return stop("Choose one RCSA Target Folder first")
-            coll = folders[0] if folders else None
-        if coll and (coll not in folders or coll not in list(scene.collection.children_recursive)):
-            return stop("Use a Drones folder in the current scene")
-        if coll and (coll.hide_viewport or coll.hide_select or coll.library):
-            return stop("Enable and unlock the Drones folder")
-        if coll:
-            def visible(layer):
-                if layer.exclude or layer.hide_viewport:
-                    return False
-                return layer.collection == coll or any(visible(x) for x in layer.children)
-            if not visible(ctx.view_layer.layer_collection):
-                return stop("Show Drones in this View Layer first")
-        old = list(coll.all_objects) if coll else []
-        import re
-        def order(o):
-            m = re.search(r"\d+",o.name)
-            return (int(m.group()) if m else -1, o.name)
-        old = sorted([o for o in old if getattr(getattr(o,"rcsa",None),"is_drone",False)],key=order)
-        nonlocal COUNT, TARGET, APPEND
-        settings = scene.formation_kit
-        selected_mode = settings.selected_only and settings.tool in {"1","2","3","4","5"}
-        if selected_mode:
-            old, untouched = selection.partition(ctx, old)
-            TARGET = len(old)
-            APPEND = False
-        if type(TARGET) is not int or TARGET<0:
-            return stop("Check TARGET")
-        preserved = old if APPEND else []
-        if APPEND:
-            old=[]
-        goal=TARGET
-        if TARGET and COUNT != 0:
-            COUNT = goal
-        result = build()
-        if not result or issues:
-            return
-        coords, colors = result
-        if not len(coords):
-            return stop("No points. Check input.")
-        p = np.asarray(coords, dtype=float) + np.asarray(CENTER, dtype=float)
-        if p.shape != (len(coords), 3) or not np.isfinite(p).all():
-            return stop("Invalid XYZ positions")
-        if colors is None:
-            colors = [COLOR]*len(p)
-        rgb = np.asarray(colors, dtype=float)
-        if rgb.shape != p.shape or not np.isfinite(rgb).all() or rgb.min()<0 or rgb.max()>1:
-            return stop("Use RGB values between 0 and 1")
-        n=len(p)
-        if TARGET and n!=goal:
-            return stop(f"Fixed source has {n} points. Need {goal}. Change mode or source.")
-        keep = old[:n]
-        extra = old[n:]
-        missing = n-len(keep)
-        summary = f"Reuse {len(keep)} | Add {missing} | Remove {len(extra)} | Total {n}"
-        if APPEND:
-            summary=f"Keep {len(preserved)} | Add {n} | Total {len(preserved)+n}"
-        if MAX_NEW and missing>MAX_NEW:
-            return stop("Check MAX_NEW")
-        if not math.isfinite(MIN_DISTANCE) or MIN_DISTANCE<0:
-            return stop("MIN_DISTANCE must be zero or positive")
-        if MIN_DISTANCE and n>1:
-            def nearest(q):
-                best = float("inf")
-                for i in range(1,len(q)):
-                    diff=q[:i]-q[i]
-                    best=min(best,float(np.einsum("ij,ij->i",diff,diff).min()))
-                return math.sqrt(best)
-            gap=nearest(p)
-            if gap<=1e-10:
-                return stop("Overlapping points. Adjust source first.")
-            anchor=np.asarray(CENTER,dtype=float)
-            if AS_IS:
-                anchor=(p.min(axis=0)+p.max(axis=0))/2
-            offset=p-anchor
-            scale=MIN_DISTANCE/gap
-            for attempt in range(5):
-                p=(anchor+offset*scale).astype(np.float32).astype(float)
-                actual=nearest(p)
-                if actual>=MIN_DISTANCE and actual-MIN_DISTANCE<0.00005:
-                    break
-                if actual<=0 or not np.isfinite(actual):
-                    return stop("Check distances and coordinates")
-                scale*=(MIN_DISTANCE+0.000005*(attempt+1))/actual
-            else:
-                return stop("Cannot match spacing at these coordinates.")
-        ctx.view_layer.update()
-        if selected_mode and settings.selection_center and not AS_IS:
-            center = np.array([tuple(o.matrix_world.translation) for o in old]).mean(0)
-            p = p - p.mean(0) + center
-        box=FlightBox(scene)
-        if box.error: return stop(box.error)
-        outside=box.outside(p)
-        if outside:
-            p=box.fit_pose(p,MIN_DISTANCE)
-            if p is None or box.outside(p):
-                return stop("Too large for area. Adjust layout, spacing or orientation.")
-            summary+=f" | Area adjusted ({outside} outside before)"
-        if selected_mode:
-            return selection.apply(scene, old, untouched, p, CHECK_ONLY, show)
-        existing=[tuple(o.matrix_world.translation) for o in preserved]
-        if CHECK_ONLY:
-            return show(["Preview",summary]+stats(existing+list(p),[o.name for o in preserved]+list(range(1,n+1))))
-        if existing:
-            q=np.asarray(existing)
-            for point in p.astype(np.float32):
-                gap=float(np.linalg.norm(q-point,axis=1).min())
-                if gap<max(1e-7,MIN_DISTANCE-1e-6):
-                    summary += " | WARNING: groups too close"
-                    break
-        if any(len(o.users_collection)!=1 or len(o.users_scene)!=1 or o.library or o.parent or o.children or o.constraints for o in old):
-            return stop("Shared or linked drones, parents or constraints. Check folder first.")
-        frame=scene.frame_current
-        if KEYFRAME and frame!=0 and old and len(old)!=n:
-            return stop("Keep the same TARGET across frames. Changing object count affects every frame.")
-        paths=("location","scale","color")
-        def keyed_paths(obj):
-            ad=obj.animation_data
-            if not ad or not ad.action:
-                return set()
-            return {fc.data_path for layer in ad.action.layers for strip in layer.strips
-                    for bag in strip.channelbags if bag.slot_handle==ad.action_slot_handle
-                    for fc in bag.fcurves if len(fc.keyframe_points)}
-        if KEYFRAME and frame>0:
-            for obj in keep:
-                animated=keyed_paths(obj)
-                for path in paths:
-                    if path not in animated:
-                        if not obj.keyframe_insert(data_path=path,frame=0):
-                            return stop("Cannot store initial pose for "+obj.name)
-        if coll:
-            scene.rcsa_drones_collection=coll
-        made=[]
-        for _ in range(missing):
-            result=bpy.ops.rcsa.add_planning_sphere()
-            obj=ctx.active_object
-            if 'FINISHED' not in result or obj is None or not obj.rcsa.is_drone:
-                return stop("Create Drone interrupted. Check the folder.")
-            made.append(obj)
-        drones=keep+made
-        for obj,xyz,color in zip(drones,p,rgb):
-            obj.location=xyz
-            obj.scale=(RADIUS,)*3
-            rcsa_prepare_created_drone(obj,(*map(float,color),1.0))
-            if KEYFRAME:
-                for path in paths:
-                    if not obj.keyframe_insert(data_path=path,frame=frame):
-                        return stop("Cannot key "+obj.name+" / "+path)
-        for obj in extra:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        ctx.view_layer.update()
-        actual=[o for o in scene.rcsa_drones_collection.all_objects if getattr(getattr(o,"rcsa",None),"is_drone",False)]
-        if set(actual)!=set(preserved+drones):
-            return stop("Check folder total")
-        bpy.ops.object.select_all(action='DESELECT')
-        for obj in drones:
-            if obj.visible_get():
-                obj.select_set(True)
-        if drones[-1].visible_get():
-            ctx.view_layer.objects.active=drones[-1]
-        show([summary]+stats([tuple(o.matrix_world.translation) for o in actual],[o.name for o in actual]))
-
-    def spread(samples, count, keep=0):
-        """เลือกจุดที่ห่างจากชุดที่เลือกไว้มากที่สุดในแต่ละรอบ"""
-        p = np.asarray(samples, dtype=float)
-        if not len(p) or count < 1:
-            return stop("Need a non-empty source and positive COUNT")
-        _, ids = np.unique(p.round(7),axis=0,return_index=True)
-        ids.sort()
-        if len(ids) < count:
-            return stop(f"Only {len(ids)} candidate points. Lower COUNT or use a more detailed source.")
-        if len(ids) == count:
-            return ids
-        q = p[ids]
-        if np.count_nonzero(ids<keep) > count:
-            keep = 0
-        forced = list(np.flatnonzero(ids<keep))
-        d = np.full(len(q),np.inf)
-        chosen = []
-        first = int(np.argmax(np.sum((q-q.mean(axis=0))**2,axis=1)))
-        for i in range(count):
-            idx = int(forced[i]) if i<len(forced) else (first if i==0 else int(d.argmax()))
-            chosen.append(idx)
-            dx = q - q[idx]
-            np.minimum(d,np.einsum('ij,ij->i',dx,dx),out=d)
-            d[idx] = -1
-        return ids[chosen]
-
-    def distribute(paths, count):
-        """เก็บทุกมุม ใช้จุดร่วมครั้งเดียว แล้วแบ่งด้านที่มีช่วงห่างมากที่สุดก่อน"""
-        import heapq
-        vertices = {}
-        segments = {}
-        for path in paths:
-            prev = None
-            for raw in path:
-                point = tuple(round(float(x), 8) for x in raw)
-                if len(point) != 3:
-                    return stop("Use triples for XYZ")
-                vertices[point] = None
-                if prev is not None and prev != point:
-                    segments[tuple(sorted((prev,point)))] = None
-                prev = point
-        if count == 0:
-            return list(vertices)
-        if count < len(vertices) or not segments:
-            return stop(f"Need COUNT >= {len(vertices)} and a line, or COUNT = 0")
-        edges = list(segments)
-        lengths = [math.dist(a,b) for a,b in edges]
-        heap = [(-d, i) for i,d in enumerate(lengths)]
-        heapq.heapify(heap)
-        splits = [1]*len(edges)
-        for _ in range(count-len(vertices)):
-            _,i = heapq.heappop(heap)
-            splits[i] += 1
-            heapq.heappush(heap, (-lengths[i]/splits[i], i))
-        points = list(vertices)
-        for (a,b),n in zip(edges, splits):
-            for k in range(1,n):
-                points.append(tuple(x+(y-x)*k/n for x,y in zip(a,b)))
-        if len({tuple(round(x,7) for x in p) for p in points}) < len(points):
-            return stop("Lines overlap. Split each line at the shared intersection or remove duplicate segments.")
-        return points
-
-    def build():
+    def model():
         obj = bpy.context.active_object
         if (not obj or not obj.select_get() or obj.type not in {"MESH","CURVE","FONT","SURFACE"}
                 or getattr(getattr(obj,"rcsa",None),"is_drone",False)):
@@ -2077,7 +897,7 @@ def engine5(p,preview,wm):
                 ix = np.searchsorted(ends,d,side='right').clip(max=len(edges)-1)
                 t = (1-(ends[ix]-d)/np.maximum(lengths[ix],1e-12))[:,None]
                 samples = np.vstack([corners,a[ix]+t*(b[ix]-a[ix])])
-                pts = samples[spread(samples,COUNT,keep=len(corners))]
+                keep=len(corners)
             elif MODE=="SURFACE":
                 mesh.calc_loop_triangles()
                 faces = np.array([tuple(t.vertices) for t in mesh.loop_triangles],dtype=int)
@@ -2092,16 +912,25 @@ def engine5(p,preview,wm):
                 u = np.sqrt(rng.random((len(ix),1)))
                 v = rng.random((len(ix),1))
                 samples = (1-u)*a[ix] + u*((1-v)*b[ix]+v*c[ix])
-                pts = samples[spread(samples,COUNT)]
+                keep=0
             else:
                 return stop("Choose VERTS, EDGES, BORDER or SURFACE")
-            return (pts if AS_IS else fit(pts,SIZE)),None
         finally:
             ref.to_mesh_clear()
+        if MODE!="VERTS":
+            ids=yield from spread(samples,COUNT,keep)
+            if issues: return
+            pts=samples[ids]
+        return (pts if AS_IS else fit(pts,SIZE)),None
 
-    if AS_IS:
-        CENTER = (0,0,0)
-    safe(lambda: run(build))
+    builders={"1":grid,"2":lines_xyz,"3":image,"4":shape,"5":model}
+    if drawing is not None:
+        build=lambda: ([r[0] for r in drawing],[r[1] for r in drawing])
+    else:
+        build=builders[p.tool]
+    yield from run(build)
+    if issues:
+        show(["Stopped | Check settings",issues[0][:110]])
 
 
 def engine6(p,preview,wm):
@@ -2183,7 +1012,7 @@ def engine6(p,preview,wm):
 
     safe(check)
 
-engines={"1":engine1,"2":engine2,"3":engine3,"4":engine4,"5":engine5,"6":engine6}
+
 from bpy.props import BoolProperty, EnumProperty, IntProperty, FloatProperty, StringProperty, FloatVectorProperty, PointerProperty
 from ast import literal_eval
 
@@ -2233,7 +1062,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     count: IntProperty(default=80,min=1)
     advanced: BoolProperty(default=False)
 
-class FORMATION_OT_make(bpy.types.Operator):
+class FORMATION_OT_make(jobs.Job,bpy.types.Operator):
     bl_idname="formation_fix.make"
     bl_label="Formation"
     bl_options={'UNDO'}
@@ -2251,8 +1080,12 @@ class FORMATION_OT_make(bpy.types.Operator):
         wm=context.window_manager
         wm.formation_status=""
         try:
-            if p.tool in engines:
-                engines[p.tool](p, self.preview,wm)
+            if p.tool == "6":
+                engine6(p,self.preview,wm)
+            elif not bpy.app.background:
+                return self.begin(context,formation(p,self.preview,wm))
+            else:
+                jobs.run_sync(formation(p,self.preview,wm))
         except Exception as exc:
             wm.formation_status="Stopped | "+str(exc)
         if "WARNING: endpoint spacing" in wm.formation_status:
@@ -2370,12 +1203,15 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  3.7"
+    bl_label="Formation Toolkit  4.0"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
     def draw(self,context):
         layout=self.layout
+        if jobs.active:
+            jobs.panel(layout)
+            return
         s=context.scene
         wm=context.window_manager
         c=getattr(s,'rcsa_drones_collection',None)
@@ -2430,7 +1266,7 @@ class FORMATION_PT_main(bpy.types.Panel):
         layout.separator()
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
-classes=(FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
+classes=(jobs.CancelJob,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
 from . import brush
 
 def register():

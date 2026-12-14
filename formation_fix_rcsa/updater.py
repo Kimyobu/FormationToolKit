@@ -15,7 +15,8 @@ MODULE = "formation_fix_rcsa"
 def unpack(path, destination):
     with zipfile.ZipFile(path) as package:
         allowed = {"__init__.py", "brush.py", "groundview.py", "selection.py", "timeline.py",
-                   "updater.py", "Example_Arrow.png", "Example_Dots.png", "GroundView.exe"}
+                   "updater.py", "jobs.py", "worker.py", "spatial.py", "boundary.py",
+                   "Example_Arrow.png", "Example_Dots.png", "GroundView.exe"}
         entries = package.infolist()
         if len(entries) > 16 or sum(item.file_size for item in entries) > 300 * 1024**2:
             raise ValueError("Toolkit archive exceeds the package limits")
@@ -41,7 +42,8 @@ def unpack(path, destination):
         raise ValueError("Invalid Formation Toolkit package")
     if tuple(info.get("blender", ())) > bpy.app.version:
         raise ValueError("This release needs a newer Blender version")
-    for filename in ("brush.py", "selection.py", "timeline.py", "groundview.py", "GroundView.exe"):
+    for filename in ("brush.py", "selection.py", "timeline.py", "groundview.py", "GroundView.exe",
+                     "jobs.py", "boundary.py", "worker.py", "spatial.py", "updater.py"):
         if not (staged / filename).is_file():
             raise ValueError(f"Incomplete Toolkit ZIP: missing {filename}")
     for script in staged.glob("*.py"):

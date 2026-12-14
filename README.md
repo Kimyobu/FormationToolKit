@@ -1,4 +1,8 @@
-# Formation Toolkit 3.7
+# Formation Toolkit 4.0.0
+
+For an upgrade from 3.7.0, use Install from Disk with the 4.0.0 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.0.0. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+
+Apply uses shared meshes and cooperative batches. Fix Timeline runs its solver with the bundled Windows Python. Use Cancel or Esc to stop a job. Keep the scene unchanged while a job is active. Apply reports endpoint spacing warnings and does not validate paths. Fix Timeline checks the active segment only. Moving neighbors are sampled every quarter frame. This simulation does not certify a real flight. See [benchmarks and test instructions](BENCHMARK.md).
 
 Install the Windows x64 release ZIP using Blender 5.3 > Preferences > Add-ons > Install from Disk. Enable RCSA separately for the formation tools. Use Formation > Preview in Game to launch the bundled GroundView viewer with a temporary copy of the current animation.
 

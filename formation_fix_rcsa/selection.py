@@ -52,6 +52,9 @@ def apply(scene, chosen, others, points, preview, show):
     frame = scene.frame_current
     if scene.frame_subframe:
         raise ValueError("Move to an integer frame.")
+    from . import signature
+    watched=list(scene.rcsa_drones_collection.all_objects)
+    before=signature(scene,watched)
     pending = []
     for obj in chosen:
         if (obj.library or obj.parent or obj.constraints or obj.children
@@ -62,15 +65,24 @@ def apply(scene, chosen, others, points, preview, show):
 
     # Deterministic nearest remaining point, with drone numbers breaking ties.
     targets = [tuple(row) for row in points.astype(np.float32)]
-    remaining = targets.copy()
+    remaining = np.asarray(targets, dtype=float)
     assignments = []
-    for obj, channels, start in pending:
-        idx = min(range(len(remaining)), key=lambda i: math.dist(start, remaining[i]))
-        assignments.append((obj, channels, remaining.pop(idx)))
-
-    fixed = [tuple(obj.matrix_world.translation) for obj in others]
-    spacing = min((math.dist(pt, q) for i, pt in enumerate(targets)
-                   for q in fixed + targets[:i]), default=math.inf)
+    for index,(obj, channels, start) in enumerate(pending):
+        diff = remaining-start
+        idx = int(np.einsum("ij,ij->i",diff,diff).argmin())
+        assignments.append((obj, channels, targets[idx]))
+        remaining[idx] = np.inf
+        if index%32 == 0:
+            yield f"Matching {index+1}/{len(pending)}",.4*index/len(pending)
+    from .spatial import nearest
+    from .jobs import Transaction
+    fixed = np.asarray([tuple(obj.matrix_world.translation) for obj in others])
+    spacing = nearest(np.asarray(targets))
+    if len(fixed):
+        for index,point in enumerate(targets):
+            spacing = min(spacing,np.linalg.norm(fixed-point,axis=1).min())
+            if index%32==0:
+                yield "Checking neighbors",.4+.2*index/len(targets)
     info = ['Preview' if preview else 'Keyed location', f'{len(chosen)} selected',
             f'Frame {frame}', f'{len(others)} unchanged']
     if math.isfinite(spacing):
@@ -80,14 +92,22 @@ def apply(scene, chosen, others, points, preview, show):
     info.append('Paths not checked')
     if preview:
         return show(info)
-    for obj, channels, target in assignments:
-        if frame > 0:
-            for axis in range(3):
-                if axis not in channels:
-                    if not obj.keyframe_insert(data_path='location', index=axis, frame=0):
-                        raise RuntimeError(f"Cannot store initial pose on {obj.name}. Undo.")
-        obj.location = target
-        if not obj.keyframe_insert(data_path='location', frame=frame):
-            raise RuntimeError(f"Cannot key {obj.name}. Undo.")
+    if (frame!=scene.frame_current or list(scene.rcsa_drones_collection.all_objects)!=watched
+            or signature(scene,watched)!=before):
+        raise ValueError("Scene changed. Run again.")
+    with Transaction() as tx:
+        for index,(obj,channels,target) in enumerate(assignments):
+            tx.edit(obj)
+            if frame > 0:
+                for axis in range(3):
+                    if axis not in channels:
+                        if not obj.keyframe_insert(data_path='location', index=axis, frame=0):
+                            raise RuntimeError(f"Cannot store initial pose on {obj.name}. Undo.")
+            obj.location = target
+            if not obj.keyframe_insert(data_path='location', frame=frame):
+                raise RuntimeError(f"Cannot key {obj.name}. Undo.")
+            if index%24==0:
+                yield "Writing selected",.6+.4*index/len(assignments)
+        tx.committed=True
     scene.frame_set(frame)
     show(info)
