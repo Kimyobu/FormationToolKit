@@ -1,0 +1,9 @@
+.godot/
+__pycache__/
+*.pyc
+*.exe
+*.zip
+*.pck
+*.blend*
+show.json
+build/
