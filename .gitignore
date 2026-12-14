@@ -7,3 +7,16 @@ __pycache__/
 *.blend*
 show.json
 build/
+
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+.venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

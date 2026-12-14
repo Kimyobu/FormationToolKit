@@ -14,14 +14,23 @@ MODULE = "formation_fix_rcsa"
 
 def unpack(path, destination):
     with zipfile.ZipFile(path) as package:
-        for entry in package.infolist():
+        allowed = {"__init__.py", "brush.py", "groundview.py", "selection.py", "timeline.py",
+                   "updater.py", "Example_Arrow.png", "Example_Dots.png", "GroundView.exe"}
+        entries = package.infolist()
+        if len(entries) > 16 or sum(item.file_size for item in entries) > 300 * 1024**2:
+            raise ValueError("Toolkit archive exceeds the package limits")
+        seen = set()
+        for entry in entries:
             if entry.is_dir():
                 continue
             folder, _, name = entry.filename.partition("/")
             if folder != MODULE or not name or "/" in name or "\\" in name or ":" in name:
                 raise ValueError("Choose the Formation Toolkit release ZIP")
-            if Path(name).suffix.lower() not in {".py", ".png", ".exe"}:
+            if name not in allowed or name in seen:
                 raise ValueError(f"Unexpected file: {name}")
+            seen.add(name)
+            if name != "GroundView.exe" and entry.file_size > 8 * 1024**2:
+                raise ValueError(f"File exceeds the Toolkit size limit: {name}")
             package.extract(entry, destination)
     staged = destination / MODULE
     source = staged / "__init__.py"
