@@ -15,7 +15,7 @@ PROJECT = Path(__file__).resolve().parent
 
 
 def setting(scene, name):
-    if scene.is_property_set(name):
+    if hasattr(scene, name) and scene.is_property_set(name):
         return getattr(scene, name, scene.get(name))
     return scene.get(name)
 
@@ -126,3 +126,4 @@ def export_show(scene: bpy.types.Scene, path: Path) -> None:
     finally:
         temporary_path.unlink(missing_ok=True)
         scene.frame_set(original, subframe=subframe)
+

@@ -1,5 +1,5 @@
-# Formation Toolkit
+# Formation Toolkit 3.6
 
-Blender 5.3 add-on for RCSA formation practice. Based on Formation Toolkit 3.3.0. Install the RCSA add-on separately, then install a ZIP containing the formation_fix_rcsa directory.
+Install the Windows x64 release ZIP using Blender 5.3 > Preferences > Add-ons > Install from Disk. Enable RCSA separately for the formation tools. Use Formation > Preview in Game to launch the bundled GroundView viewer with a temporary copy of the current animation.
 
-Use the Formation sidebar and Preview in Game to export the active scene to a temporary GroundView preview. Set GROUNDVIEW_EXE before starting Blender to override E:/Portfolio/GroundView/GroundView.exe. The preview uses the static RCSA boundary and restores the Blender timeline after export.
+For development, GROUNDVIEW_EXE can override the bundled viewer. To package a release, run python package.py path/to/GroundView.exe using a Windows x64 build with embedded PCK and the demo dataset. Keep local show.json out of distribution builds.

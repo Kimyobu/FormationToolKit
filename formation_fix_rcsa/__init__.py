@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (3, 5, 0),
+    "version": (3, 6, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -2332,7 +2332,10 @@ class FORMATION_OT_game(bpy.types.Operator):
         from .groundview import export_show
 
         import os
-        exe = Path(os.environ.get("GROUNDVIEW_EXE", "E:/Portfolio/GroundView/GroundView.exe"))
+        bundled = Path(__file__).resolve().parent / "GroundView.exe"
+        exe = Path(os.environ.get("GROUNDVIEW_EXE") or bundled)
+        if not exe.is_file() and bundled.is_file():
+            exe = bundled
         if not exe.is_file():
             self.report({'ERROR'}, f"GroundView not found at {exe}")
             return {'CANCELLED'}
@@ -2355,7 +2358,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  3.5"
+    bl_label="Formation Toolkit  3.6"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
