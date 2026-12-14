@@ -1,6 +1,6 @@
-# Formation Toolkit 4.1.0
+# Formation Toolkit 4.1.1
 
-For an upgrade from 3.7.0, use Install from Disk with the 4.1.0 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.0. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+For an upgrade from 3.7.0, use Install from Disk with the 4.1.1 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.1. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
 
 ## Smart 3D Fix Timeline
 
@@ -8,7 +8,7 @@ Place the playhead between two matching location keys. Choose Preview. Enable Re
 
 Auto 3D uses Y depth by default for XZ artwork. Choose Z for XY. Keep Plane suppresses deviations on that axis. Original uses the previous fixed-endpoint solver without depth limits. Optimize Assignment can change destinations among identical end-frame object colors on the final location segment for 2–2500 drones. Disable it to retain individual destinations. Object color does not account for custom shader effects.
 
-Keep Original Frames prevents extensions. Otherwise Smart Timing proposes the shortest validated duration found in a bounded search. Use Apply Suggested Timing to commit a longer preview, or Fix Timeline for unchanged timing. Disabling Smart Timing permits immediate extension. Preview again after any edits. Back up the scene first.
+Keep Original Frames prevents extensions. Otherwise Smart Timing proposes the shortest validated duration found in a bounded search. Use Apply Suggested Timing to commit a longer preview, or Fix Timeline for unchanged timing. Disabling Smart Timing permits immediate extension. You can scrub within the same pose interval before confirming. Changed inputs trigger a fresh preview on confirmation. Check the reported cause and confirm again. Applying a new formation, undo, redo and loading a file clear the cached result. Back up the scene first.
 
 ## Formation tools
 

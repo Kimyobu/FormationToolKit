@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 1, 0),
+    "version": (4, 1, 1),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -9,7 +9,7 @@ bl_info = {
 }
 import bpy, math
 import numpy as np
-from . import selection
+from . import selection, timeline
 
 from . import jobs
 from .boundary import FlightBox
@@ -50,11 +50,44 @@ def fix(preview, light_mode):
 suggestion=None
 
 
+@bpy.app.handlers.persistent
+def clear_preview(*args):
+    global suggestion
+    suggestion=None
+
+
+def preview_stamp(scene, objects, drones, fixed, start, end, light):
+    # Evaluate at the same key on every run, independent of playhead.
+    data=signature(scene,objects)
+    settings=data[0]
+    keys=[]
+    # Only neighbors retain interpolated motion inside the repaired interval.
+    for obj in fixed:
+        for fc in timeline.curves(obj):
+            if fc.data_path!="location": continue
+            keys.append((fc.array_index,hash(tuple(
+                (k.interpolation,tuple(k.handle_left),tuple(k.handle_right))
+                for k in fc.keyframe_points))))
+    return {
+        "Scene or target collection": (scene.session_uid,settings[5].session_uid),
+        "Drone set": tuple(o.session_uid for o in objects),
+        "Selected drones": tuple(o.session_uid for o in drones),
+        "Keyframe interval": (start,end),
+        "Bake Light": light,
+        "Timeline or FPS": settings[:3],
+        "Speed or spacing": settings[3:5],
+        "Fix Timeline settings": settings[6:],
+        "Flight area": data[1:5],
+        "Animation or endpoint pose": (data[5:],keys),
+    }
+
+
 def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
     global suggestion
+    previous=suggestion if use_suggestion else None
+    suggestion=None
     yield "Reading animation",.02
     s=bpy.context.scene
-    from . import timeline
     settings=s.formation_kit
     selected=settings.fix_selected
     locked=settings.fix_keep_frames
@@ -109,6 +142,7 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
         A = np.array([tuple(o.location) for o in ds])
         s.frame_set(end)
         B = np.array([tuple(o.location) for o in ds])
+        stamp=preview_stamp(s,watched,ds,fixed,start,end,LIGHT_MODE)
     finally:
         s.frame_set(original[0],subframe=original[1])
     before = signature(s,watched)
@@ -145,14 +179,22 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
     mode=settings.avoidance
     axis="XYZ".index(settings.depth_axis)
     options=(("AUTO","DEPTH","PLANE","ORIGINAL").index(mode),axis,settings.depth_limit,optimize)
-    stamp=(s.as_pointer(),before,original,LIGHT_MODE,tuple(colors),A.tobytes(),B.tobytes())
+    stamp["Endpoint positions"]=(A.tobytes(),B.tobytes())
+    stamp["Color groups"]=tuple(colors)
+    reason=""
     if use_suggestion:
-        if not suggestion or suggestion[0]!=stamp:
-            suggestion=None
-            return "Scene or settings changed. Preview again."
-        result=suggestion[1]
+        if previous is None:
+            reason="Preview expired"
+        else:
+            reason=next((key+" changed" for key,value in stamp.items()
+                         if previous[0].get(key)!=value),"")
+        if reason:
+            PREVIEW_ONLY=True
+            use_suggestion=False
+            yield reason+" - refreshing Preview",.11
+    if use_suggestion:
+        result=previous[1]
     else:
-        suggestion=None
         result=yield from jobs.solve(s,fixed,start,end,[duration],A,B,box,gap,fps,limit,True,
                                      options,colors,not locked)
     if not result:
@@ -185,7 +227,7 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
     report+=f" | Original {duration/fps:.2f} s | Max repair {max_shift*1000:.3f} mm"
     if PREVIEW_ONLY or (delta and settings.smart_timing and not use_suggestion):
         if delta: suggestion=(stamp,result)
-        return "Preview "+report
+        return (reason+" | Preview refreshed. Confirm again. | " if reason else "Preview ")+report
     suggestion=None
     if delta and any(k.co.x+delta>1048574 for track in tracks for f in track for k in f.keyframe_points):
         return "Later keys exceed timeline limit. Keys unchanged."
@@ -298,6 +340,8 @@ def engine1(p,preview,wm,drawing=None):
 
 
 def formation(p,preview,wm,drawing=None):
+    if not preview:
+        clear_preview()
     yield "Generating formation",.02
     TARGET,MIN_DISTANCE,EXPECTED=p.target,p.gap,0
     APPEND,KEYFRAME,CHECK_ONLY=p.append,p.keyframe,preview
@@ -1260,7 +1304,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.1"
+    bl_label="Formation Toolkit  4.1.1"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1323,7 +1367,7 @@ class FORMATION_PT_main(bpy.types.Panel):
             row.operator("formation_fix.run",text="Preview",icon='VIEWZOOM').preview=True
             row.operator("formation_fix.run",text="Fix Timeline",icon='TIME').preview=False
             if suggestion and not p.fix_keep_frames:
-                op=row.operator("formation_fix.run",text="Apply Suggested Timing")
+                op=row.operator("formation_fix.run",text=f"Apply Suggested Timing ({suggestion[1][0][0]} - {suggestion[1][0][-1]})")
                 op.preview=False
                 op.suggested=True
         if wm.formation_status:
@@ -1348,8 +1392,14 @@ def register():
     bpy.types.Scene.formation_kit=PointerProperty(type=FORMATION_Settings)
 
     brush.register()
+    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
+        handlers.append(clear_preview)
 
 def unregister():
+    clear_preview()
+    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
+        if clear_preview in handlers:
+            handlers.remove(clear_preview)
     brush.unregister()
     del bpy.types.Scene.formation_kit
     for cls in reversed(classes):
