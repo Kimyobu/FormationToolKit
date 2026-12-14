@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (3, 6, 0),
+    "version": (3, 7, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -307,10 +307,22 @@ class FORMATION_OT_fix(bpy.types.Operator):
 class FORMATION_OT_update(bpy.types.Operator):
     bl_idname="formation_fix.update_zip"
     bl_label="Update from ZIP"
-    bl_description="เลือก ZIP เวอร์ชันใหม่ที่เชื่อถือได้ ใช้ตัวติดตั้งของ Blender"
-    def execute(self,context):
-        bpy.ops.preferences.addon_install('INVOKE_DEFAULT',overwrite=True,enable_on_install=True)
-        return {'FINISHED'}
+    bl_description = "Install a trusted Toolkit ZIP and reload this add-on"
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+    filter_glob: bpy.props.StringProperty(default="*.zip", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        from functools import partial
+        from .updater import finish
+        if brush.ACTIVE or (context.screen and context.screen.is_animation_playing):
+            self.report({"ERROR"}, "Stop drawing and playback before updating")
+            return {"CANCELLED"}
+        bpy.app.timers.register(partial(finish, self.filepath), first_interval=0.1)
+        return {"FINISHED"}
 
 
 def engine1(p,preview,wm,drawing=None):
@@ -2358,7 +2370,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  3.6"
+    bl_label="Formation Toolkit  3.7"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
