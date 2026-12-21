@@ -1,31 +1,51 @@
-# Formation Toolkit 4.1.1
+# Formation Toolkit
 
-For an upgrade from 3.7.0, use Install from Disk with the 4.1.1 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.1. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+**สาขา main · 4.1.1** · [ทดลอง Animation ในสาขาเบตา](https://github.com/Kimyobu/FormationToolKit/tree/beta-animation-tool)
 
-## Smart 3D Fix Timeline
+**ภาษาไทย** · [English](README.en.md)
 
-Place the playhead between two matching location keys. Choose Preview. Enable Repair Precision to correct rounding deficits up to 0.00001 m (maximum displacement 5 mm). Check the reported change before applying. A repaired endpoint may affect adjoining segments, which must be rechecked.
+Formation Toolkit เป็นส่วนเสริมของ Blender สำหรับออกแบบโชว์โดรนแปรอักษรร่วมกับ RCSA EDU คุณเลือกโดรนบางส่วนมาจัดเป็นรูปใหม่ได้ เช่น ให้โดรนกลุ่มหนึ่งเปลี่ยนจากแถวตรงเป็นวงกลม ขณะที่กลุ่มอื่นยังอยู่ที่เดิม จากนั้นใช้ **Fix Timeline** ตรวจช่วงเปลี่ยนรูป และเปิด **GroundView** เพื่อดูโชว์จากมุมผู้ชม
 
-Auto 3D uses Y depth by default for XZ artwork. Choose Z for XY. Keep Plane suppresses deviations on that axis. Original uses the previous fixed-endpoint solver without depth limits. Optimize Assignment can change destinations among identical end-frame object colors on the final location segment for 2–2500 drones. Disable it to retain individual destinations. Object color does not account for custom shader effects.
+## รู้จัก RCSA และ RCSA EDU
 
-Keep Original Frames prevents extensions. Otherwise Smart Timing proposes the shortest validated duration found in a bounded search. Use Apply Suggested Timing to commit a longer preview, or Fix Timeline for unchanged timing. Disabling Smart Timing permits immediate extension. You can scrub within the same pose interval before confirming. Changed inputs trigger a fresh preview on confirmation. Check the reported cause and confirm again. Applying a new formation, undo, redo and loading a file clear the cached result. Back up the scene first.
+[RCSA หรือสมาคมกีฬาเครื่องบินจำลองและวิทยุบังคับ](https://www.rcsadrone.com/index_th.php) ส่งเสริมกีฬาเครื่องบินจำลองและวิทยุบังคับ ส่วน **RCSA EDU** เป็นส่วนเสริมสำหรับเรียนรู้การสร้างโดรนจำลองใน Blender การกำหนดสีและการเคลื่อนไหว รวมถึงการตรวจสอบเบื้องต้น
 
-## Formation tools
+Formation Toolkit เป็นโครงการอิสระที่ทำงานกับโดรนที่สร้างด้วย RCSA EDU จึงต้องติดตั้งและเปิดใช้งานส่วนเสริมทั้งสองตัวแยกกัน โครงการนี้ไม่มีความเกี่ยวข้องอย่างเป็นทางการกับสมาคม
 
-Selected Drones > Keep Original Center (default on) places the new formation at the mean world XYZ of the selected drones on the current frame. This translates even a World coordinates model. Disable it for absolute placement. If the centered shape exceeds the flight area, Apply stops without moving the group.
+## การติดตั้งบน Windows 64 บิต
 
-Apply uses shared meshes and cooperative batches. Fix Timeline runs its solver with the bundled Windows Python. Use Cancel or Esc to stop a job. Keep the scene unchanged while a job is active. Apply reports endpoint spacing warnings and does not validate paths. Fix Timeline checks the active segment only. Moving neighbors are sampled every quarter frame. This simulation does not certify a real flight. See [benchmarks and test instructions](BENCHMARK.md).
+คู่มือนี้ใช้ **Blender 5.3** และ [Formation Toolkit v4.1.0](https://github.com/Kimyobu/FormationToolKit/releases/tag/v4.1.0) ในหน้า Releases ให้เลือกไฟล์ทั้งสองจาก **Assets** เก็บไว้เป็น ZIP โดยไม่ต้องแตกไฟล์ และข้ามไฟล์ Source code
 
-Install the Windows x64 release ZIP using Blender 5.3 > Preferences > Add-ons > Install from Disk. Enable RCSA separately for the formation tools. Use Formation > Preview in Game to launch the bundled GroundView viewer with a temporary copy of the current animation.
+### 1. ติดตั้ง Blender
 
-For development, GROUNDVIEW_EXE can override the bundled viewer. To package a release, run python package.py path/to/GroundView.exe using a Windows x64 build with embedded PCK and the demo dataset. Keep local show.json out of distribution builds.
+1. เปิด [หน้าดาวน์โหลด Blender](https://www.blender.org/download/) เลือกตัวติดตั้ง Blender 5.3 สำหรับ Windows x64 หากหน้าหลักแสดงรุ่นอื่น ให้ดูที่ [คลังรุ่นของ Blender](https://download.blender.org/release/)
+2. เปิดไฟล์ติดตั้ง ทำตามขั้นตอนบนหน้าจอ แล้วเปิด Blender เลือก **File → New → General**
 
-Close GroundView and stop playback before choosing Update from ZIP. Select a trusted bundled release. The Toolkit reloads automatically in the current Blender session.
+### 2. ติดตั้ง RCSA EDU
 
-## Development
+1. ดาวน์โหลด [RCSA_UI_Design_V1.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/RCSA_UI_Design_V1.zip)
+2. เปิด **Edit → Preferences → Add-ons** คลิกเมนูลูกศรลงด้านขวาบน แล้วเลือก **Install from Disk…**
+3. เลือกไฟล์ ZIP ที่ดาวน์โหลดมาแล้วกดยืนยัน ค้นหา **RCSA UI Design** ในรายการ Add-ons แล้วตรวจว่าติ๊กเปิดใช้งานแล้ว
+4. ปิด Preferences เลื่อนเมาส์ไปบนพื้นที่แสดงฉาก **3D Viewport** แล้วกด **N** หากแถบด้านขวายังปิดอยู่ ตรวจว่ามีแท็บ **RCSA Tool**, **Model & Animation** และ **Safety Check**
 
-Use Blender 5.3 on Windows x64 with RCSA installed separately. Clone this repository and build [GroundView](https://github.com/Kimyobu/GroundView) using its Windows Desktop preset. Run python checks.py, then python package.py with the path to your trusted GroundView.exe. Install the resulting ZIP through Blender's Install from Disk menu.
+### 3. ติดตั้ง Formation Toolkit
 
-The source repository excludes the viewer binary and the external RCSA add-on. The ZIP updater checks names, sizes and Python syntax. Only choose packages from a trusted source because installation runs Python code. Test updates in a separate Blender profile with a sample scene before distribution.
+1. ดาวน์โหลด [FormationToolkit_4.1.0_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/FormationToolkit_4.1.0_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
+2. กลับไปที่ **Edit → Preferences → Add-ons → เมนูลูกศรลง → Install from Disk…** เลือก ZIP ของ Toolkit แล้วกดยืนยัน
+3. ค้นหา **RCSA Formation Toolkit** แล้วตรวจว่าเปิดใช้งานอยู่ ปิด Preferences แล้วเปิดแถบด้านขวาของ **3D Viewport** หากเห็นแท็บ **Formation** ควบคู่กับ **RCSA Tool** ก็พร้อมเริ่มใช้งาน
 
-Based on the supplied Formation Toolkit 3.3.0, with subsequent changes developed with Codex. Independent project, unaffiliated with RCSA.
+## ลองจัดรูปครั้งแรก
+
+1. เปิดฉากทดลอง ใช้ **RCSA Tool** สร้างโดรน แล้วเลือกกลุ่มที่ต้องการจัดรูป
+2. เลื่อนไปยังเฟรมที่ต้องการ เปิด **Formation** เลือก **Selected Drones** แล้วเลือกรูปทรง เปิด **Keep Original Center** ไว้หากต้องการให้รูปใหม่อยู่รอบจุดกึ่งกลางเดิมของกลุ่ม
+3. กด **Apply** เพื่อบันทึกตำแหน่งในเฟรมนี้ อ่านคำเตือนระยะห่าง แล้วเลื่อนไปอีกเฟรมเพื่อสร้างรูปที่สองด้วยโดรนกลุ่มเดิม
+4. เลื่อนหัวอ่านไปอยู่ระหว่างคีย์เฟรมทั้งสอง ใช้ **Preview** ในส่วน **Fix Timeline** เพื่อตรวจผลก่อนแก้ไข แล้วเลือก **Formation → Preview in Game** เพื่อดูภาพรวมใน GroundView
+
+> สำรองไฟล์ก่อนแก้ไขไทม์ไลน์หรืออัปเดตส่วนเสริม **Apply** ตรวจระยะห่างที่เฟรมจัดรูป ส่วน **Fix Timeline** ตรวจเฉพาะช่วงที่เลือก ควรตรวจช่วงข้างเคียงและโชว์ทั้งหมดอีกครั้ง ผลจำลองไม่รับรองความปลอดภัยในการบินจริง
+
+หากไม่เห็นแท็บ ให้ตรวจว่าเมาส์อยู่ใน **3D Viewport** ขณะกด **N** และส่วนเสริมทั้งสองเปิดอยู่ หากเห็นแท็บแต่จัดรูปไม่ได้ ให้ตรวจว่าเลือกโดรนที่สร้างด้วย RCSA EDU แล้ว
+
+## อ่านต่อ
+
+- [คู่มือขั้นสูงและการอัปเดต (อังกฤษ)](ADVANCED.md) รวมวิธีใช้ Smart Timing ในซอร์สโค้ด 4.1.1
+- [ผลทดสอบประสิทธิภาพและวิธีทดสอบ](BENCHMARK.md) · [ซอร์สโค้ด GroundView](https://github.com/Kimyobu/GroundView)
