@@ -1,5 +1,7 @@
 # Formation Toolkit
 
+**สาขาเบตา · 4.2 Beta 1** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+
 **ภาษาไทย** · [English](README.en.md)
 
 Formation Toolkit เป็นส่วนเสริมของ Blender สำหรับออกแบบโชว์โดรนแปรอักษรร่วมกับ RCSA EDU คุณเลือกโดรนบางส่วนมาจัดเป็นรูปใหม่ได้ เช่น ให้โดรนกลุ่มหนึ่งเปลี่ยนจากแถวตรงเป็นวงกลม ขณะที่กลุ่มอื่นยังอยู่ที่เดิม จากนั้นใช้ **Fix Timeline** ตรวจช่วงเปลี่ยนรูป และเปิด **GroundView** เพื่อดูโชว์จากมุมผู้ชม

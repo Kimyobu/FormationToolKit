@@ -1,5 +1,7 @@
 # Formation Toolkit
 
+**Beta branch · 4.2 Beta 1** · [Animation guide](ADVANCED.md) · [Back to main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+
 [ภาษาไทย](README.md) · **English**
 
 Formation Toolkit is a Blender add-on for designing drone shows with RCSA EDU. You can reshape part of a fleet, for example by turning a row of drones into a circle while leaving the rest in place. Use **Fix Timeline** to check the transition and **GroundView** to see the show from the audience’s perspective.
