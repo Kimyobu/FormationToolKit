@@ -244,7 +244,11 @@ class AnimationTool(jobs.Job,bpy.types.Operator):
         try:
             if jobs.active or context.mode!="OBJECT" or not ds:
                 raise ValueError("Wait for jobs, use Object Mode and choose RCSA drones")
-            if self.action in {"FADE","ANALYZE"}:
+            if self.action in {"PREVIEW_MOTION","BAKE_MOTION"}:
+                steps=motion(s,ds,p,self.action=="PREVIEW_MOTION")
+                if not bpy.app.background: return self.begin(context,steps)
+                wm.formation_status=jobs.run_sync(steps)
+            elif self.action in {"FADE","ANALYZE"}:
                 if p.anim_end<=p.anim_start: raise ValueError("End must follow Start")
                 args=(s,ds,p.anim_start,p.anim_end)
                 steps=analyze(*args) if self.action=="ANALYZE" else fade(*args,p.anim_from,p.anim_to)
@@ -307,3 +311,163 @@ def animation_panel(layout,context):
     layout.label(text="Uses base colors. Replaces end keys.")
     button(layout,"Generate Crossfade","FADE")
 
+MOTIONS="SINE_WAVE NOISE_WAVE BIRD_FLAP RIPPLE FLAG BREATH TWIST ORBIT BOB SWAY"
+
+
+def movement(base, p, count):
+    """Dimensionless displacements. Endpoints return to the starting pose."""
+    q=base-base.mean(0)
+    x,y,z=q.T
+    width=max(abs(x).max(),.001)
+    radius=timeline.norm(q)
+    r=max(radius.max(),.001)
+    phase=2*np.pi/p.motion_length
+    rng=np.random.default_rng(p.motion_seed)
+    modes=rng.normal(size=(6,3))
+    phases=phase*(q@modes.T)+rng.uniform(0,2*np.pi,6)
+    for i in range(count+1):
+        u=i/count
+        t=u*2*np.pi*p.motion_cycles
+        v=np.zeros_like(base)
+        kind=p.motion_kind
+        axis="XYZ".index(p.motion_axis)
+        if kind=="SINE_WAVE":
+            v[:,axis]=np.sin(phase*x-t)
+        elif kind=="NOISE_WAVE":
+            v[:,axis]=np.sin(phases+t*np.arange(1,7)/3).mean(1)
+        elif kind=="BIRD_FLAP":
+            wing=abs(x)/width
+            v[:,axis]=wing*np.sin(t-wing*p.motion_flex)+.12*np.sin(t)
+        elif kind=="RIPPLE":
+            v[:,axis]=np.sin(phase*radius-t)
+        elif kind=="FLAG":
+            v[:,axis]=(.5+.5*x/width)*np.sin(phase*x-t+.25*phase*z)
+        elif kind=="BREATH":
+            v=q/r*np.sin(t)
+        elif kind=="TWIST":
+            v[:,0]=-y/r*np.sin(t+z*phase)
+            v[:,1]=x/r*np.sin(t+z*phase)
+        elif kind=="ORBIT":
+            v[:,0]=np.cos(t)
+            v[:,2]=np.sin(t)
+        elif kind=="BOB":
+            v[:,axis]=np.sin(t)
+        elif kind=="SWAY":
+            v[:,axis]=(z-z.min())/max(np.ptp(z),.001)*np.sin(t)
+        yield v*min(1.,(1-np.cos(np.pi*min(1.,min(i,count-i)/max(1,count*.15))))/2)
+
+
+def motion(scene,objects,p,preview):
+    from . import signature,clear_preview
+    from .boundary import FlightBox
+    chosen,others=partition(bpy.context,objects)
+    start,end=p.anim_start,p.anim_end
+    n=end-start
+    if n<max(8,p.motion_cycles*8): raise ValueError("Use at least 8 frames per cycle")
+    if (n+1)*len(objects)>2000000: raise ValueError("Split into shorter clips (2M samples max)")
+    speed=scene.rcsa_safety_vel_xyz
+    gap=scene.rcsa_safety_prox_dist
+    fps=scene.render.fps/scene.render.fps_base
+    box=FlightBox(scene)
+    if box.error or min(speed,gap)<=0: raise ValueError(box.error or "Check RCSA limits")
+    stamp=signature(scene,objects)
+    def sample(o,editing):
+        if o.parent or o.constraints or o.delta_location.length or (editing and
+                (o.library or len(o.users_scene)!=1 or any(o.lock_location))):
+            raise ValueError("Need simple XYZ objects: "+o.name)
+        location_channels(o)
+        data=np.tile(np.array(tuple(o.location)),(1 if editing else n+1,1))
+        for fc in timeline.curves(o):
+            if fc.data_path!="location" or not fc.keyframe_points: continue
+            keys=fc.keyframe_points
+            if editing:
+                if any(start<k.co.x<end for k in keys) or abs(fc.evaluate(start)-fc.evaluate(end))>1e-6:
+                    raise ValueError("Choose a hold with no interior location keys: "+o.name)
+                data[0,fc.array_index]=fc.evaluate(start)
+            else:
+                if any(k.co.x%1 or k.interpolation!="LINEAR" for k in keys) and len(keys)>1:
+                    raise ValueError("Select moving neighbors or use linear integer keys: "+o.name)
+                data[:,fc.array_index]=[fc.evaluate(t) for t in range(start,end+1)]
+        return data
+    base=np.array([sample(o,True)[0] for o in chosen])
+    fixed=np.empty((n+1,len(others),3))
+    for j,o in enumerate(others):
+        fixed[:,j]=sample(o,False)
+        if j%32==0: yield "Reading neighbors",.05
+    delta=np.empty((n+1,len(base),3))
+    for i,v in enumerate(movement(base,p,n)):
+        delta[i]=v*p.motion_amp
+        if i%32==0: yield "Building motion",.1
+    raw=timeline.norm(np.diff(delta,axis=0)).max()*fps
+    if raw<1e-7: raise ValueError("No movement. Change effect, axis or duration.")
+    scale=min(1.,speed*.995/raw) if p.motion_limit else 1.
+    path=(base+delta*scale).astype(np.float32).astype(float)
+    peak=timeline.norm(np.diff(path,axis=0)).max()*fps
+    report=(f"{p.motion_kind} / {len(base)} drones / {n/fps:.2f} s | Requested peak {raw:.4f} m/s"
+            f" | Applied scale {scale:.1%} | Peak {peak:.6f} / {speed:g} m/s")
+    if not np.isfinite(fixed).all(): return "Check neighboring coordinates"
+    if not np.isfinite(path).all() or peak>speed: return "Blocked: speed. Enable Auto Limit or extend End. | "+report
+    if box.outside(path): return "Blocked: outside flight area | "+report
+    minimum=np.inf
+    all_objects=chosen+others
+    a=np.vstack((path[0],fixed[0]))
+    for h in range(n):
+        b=np.vstack((path[h+1],fixed[h+1]))
+        for i,j in candidates(a,b,gap):
+            d=timeline.closest(a[i]-a[j],b[i]-b[j])[0]
+            minimum=min(minimum,d.min())
+            if d.min()<gap:
+                k=d.argmin()
+                return (f"Blocked: {all_objects[i[k]].name} / {all_objects[j[k]].name} "
+                        f"{d[k]:.6f} m at {start+h}-{start+h+1}. Reduce amplitude or increase spacing. | "+report)
+        a=b
+        yield f"Checking {h+1}/{n}",.15+.45*(h+1)/n
+    report+=f" | Min {minimum:.6f} m" if np.isfinite(minimum) else ""
+    if preview: return "Preview | "+report
+    if members(scene)!=objects or signature(scene,objects)!=stamp: return "Scene changed. Preview again."
+    clear_preview()
+    with jobs.Transaction() as tx:
+        for j,o in enumerate(chosen):
+            tx.edit(o)
+            o.location=base[j]
+            if not o.keyframe_insert(data_path="location",frame=start):
+                raise ValueError("Cannot key "+o.name)
+            curves=[fc for fc in timeline.curves(o) if fc.data_path=="location"]
+            if len(curves)!=3: raise ValueError("Invalid channels: "+o.name)
+            for fc in curves:
+                values=path[:,j,fc.array_index]
+                for k in fc.keyframe_points:
+                    if k.co.x==start: k.interpolation="LINEAR"
+                for i in range(1,n+1):
+                    key=fc.keyframe_points.insert(start+i,float(values[i]),options={'FAST'})
+                    if i<n: key.interpolation='LINEAR'
+                fc.update()
+                if any(fc.evaluate(start+i)!=v for i,v in enumerate(values)):
+                    raise ValueError("Readback failed: "+o.name)
+            if j%8==0: yield f"Baking {j+1}/{len(base)}",.6+.39*(j+1)/len(base)
+        tx.committed=True
+    scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+    return "Baked | "+report
+
+
+def motion_panel(layout,context):
+    p=context.scene.formation_kit
+    if not hasattr(context.scene,"rcsa_safety_vel_xyz"):
+        layout.label(text="Enable RCSA EDU first")
+        return
+    layout.label(text=f"{len(drones(context))} selected / RCSA {context.scene.rcsa_safety_vel_xyz:g} m/s")
+    layout.prop(p,"motion_kind",text="Motion")
+    row=layout.row(align=True)
+    row.prop(p,"anim_start",text="Start")
+    row.prop(p,"anim_end",text="End")
+    layout.prop(p,"motion_amp")
+    layout.prop(p,"motion_cycles")
+    if p.motion_kind not in {"BREATH","TWIST","ORBIT"}: layout.prop(p,"motion_axis",text="Move Axis")
+    if p.motion_kind in {"SINE_WAVE","NOISE_WAVE","FLAG","RIPPLE","TWIST"}: layout.prop(p,"motion_length")
+    if p.motion_kind=="NOISE_WAVE": layout.prop(p,"motion_seed")
+    if p.motion_kind=="BIRD_FLAP": layout.prop(p,"motion_flex")
+    layout.prop(p,"motion_limit")
+    layout.label(text="Use a hold without interior XYZ keys")
+    layout.label(text="Returns to initial pose. LED unchanged.")
+    for action,label in (("PREVIEW_MOTION","Preview Motion"),("BAKE_MOTION","Bake Motion")):
+        layout.operator("formation_fix.animation_tool",text=label).action=action

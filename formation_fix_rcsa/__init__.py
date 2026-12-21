@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 0),
+    "version": (4, 2, 1),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -1114,10 +1114,18 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     margin: FloatProperty(default=0.35,min=0,description="ระยะเผื่อขอบกระบอกจากจุดกลางโดรนทุกด้าน")
     anim_start: IntProperty(default=0,min=0,max=1048574)
     anim_end: IntProperty(default=40,min=0,max=1048574)
+    motion_kind: choices(selection.MOTIONS,"SINE_WAVE")
+    motion_amp: FloatProperty(name="Amplitude (m)",default=1,min=.001)
+    motion_cycles: IntProperty(name="Cycles",default=1,min=1,max=100)
+    motion_axis: choices("X Y Z","Y")
+    motion_length: FloatProperty(name="Wavelength (m)",default=20,min=.1)
+    motion_seed: IntProperty(name="Noise Seed",default=42,min=0)
+    motion_flex: FloatProperty(name="Wing Flex",default=.6,min=0,max=3)
+    motion_limit: BoolProperty(name="Auto Limit Speed",default=True)
     anim_count: IntProperty(default=120,min=1)
     anim_from: choices("A B C","A")
     anim_to: choices("A B C","B")
-    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Animation Beta"],1)],default="4")
+    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups"],1)],default="4")
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
@@ -1309,7 +1317,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2 Beta"
+    bl_label="Formation Toolkit  4.2 Beta 2"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1334,6 +1342,8 @@ class FORMATION_PT_main(bpy.types.Panel):
             layout.label(text=bound.name if bound else f"±{s.rcsa_safety_area_x:g} / ±{s.rcsa_safety_area_y:g} / Z {s.rcsa_safety_alt_min:g}–{2*s.rcsa_safety_alt_max:g} m")
 
         if p.tool=="9":
+            selection.motion_panel(layout,context)
+        elif p.tool=="10":
             selection.animation_panel(layout,context)
         elif p.tool=="8":
             brush.panel(layout,context)
