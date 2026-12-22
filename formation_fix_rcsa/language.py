@@ -115,6 +115,26 @@ Drone Brush|แปรงโดรน
 Model & Animation|โมเดลและการเคลื่อนไหว
 LED & Groups|ไฟและกลุ่ม
 Light Effects|เอฟเฟกต์แสง
+Setting|ตั้งค่า
+Check for Updates|ตรวจสอบอัปเดต
+Download & Install|ดาวน์โหลดและติดตั้ง
+Cancel Download|ยกเลิกการดาวน์โหลด
+Roll Back|ย้อนกลับรุ่นก่อน
+What's New|มีอะไรใหม่
+Update Channel|ช่องทางอัปเดต
+Check every 24 hours|ตรวจทุก 24 ชั่วโมง
+Auto Install|ติดตั้งอัตโนมัติ
+Updates|การอัปเดต
+Language|ภาษา
+New update available|มีรุ่นใหม่พร้อมติดตั้ง
+Includes GroundView|รวม GroundView แล้ว
+Up to date|เป็นรุ่นล่าสุดแล้ว
+Checking GitHub|กำลังตรวจสอบ GitHub
+Last check: up to date|ผลตรวจล่าสุดเป็นรุ่นปัจจุบัน
+Downloading Toolkit with GroundView|กำลังดาวน์โหลดพร้อม GroundView
+Installing verified package|กำลังติดตั้งไฟล์ที่ตรวจแล้ว
+Blender online access disabled|Blender ปิดการเชื่อมต่อออนไลน์
+Canceled|ยกเลิกแล้ว
 Set Color|ตั้งสี
 Extra FX|เอฟเฟกต์เสริม
 Preview in Game|ดูตัวอย่างในเกม
@@ -299,7 +319,13 @@ class Preferences(bpy.types.AddonPreferences):
     bl_idname=__package__
     ui_lang: bpy.props.EnumProperty(name="UI Lang",items=LANG,default="EN",description="Panel language / ภาษาเมนู")
     doc_lang: bpy.props.EnumProperty(name="Doc Lang",items=LANG,default="EN",description="Tooltip language / ภาษาคำอธิบาย")
-    expanded: bpy.props.BoolProperty(name="Language / ภาษา",default=False,options={'SKIP_SAVE'})
+    check_updates: bpy.props.BoolProperty(name="Check every 24 hours",default=True,
+        description="Check GitHub when Blender allows online access / ตรวจรุ่นเมื่อ Blender อนุญาตให้ออนไลน์")
+    auto_install: bpy.props.BoolProperty(name="Auto Install",default=False,
+        description="Install newer releases on automatic checks in a clean idle session / ติดตั้งรุ่นใหม่เมื่อตรวจอัตโนมัติและไม่มีงานค้าง")
+    channel: bpy.props.EnumProperty(name="Update Channel",items=[
+        ("STABLE","Stable","Published stable releases / รุ่นปกติ"),
+        ("BETA","Beta","Also include pre-releases / รวมรุ่นทดลอง")],default="STABLE")
 
     def draw(self,context):
         languages(self.layout,self)
@@ -461,7 +487,4 @@ class Layout:
 
 def panel(layout,context):
     prefs=settings(context)
-    layout.prop(prefs,"expanded",icon="PREFERENCES",toggle=True)
-    if prefs.expanded:
-        languages(layout,prefs)
     return Layout(layout,prefs.ui_lang,prefs.doc_lang)

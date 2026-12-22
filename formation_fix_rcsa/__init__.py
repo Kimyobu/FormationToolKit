@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 8),
+    "version": (4, 2, 9),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -333,12 +333,13 @@ class FORMATION_OT_update(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
-        from functools import partial
-        from .updater import finish
+        from . import updater
         if brush.ACTIVE or (context.screen and context.screen.is_animation_playing):
             self.report({"ERROR"}, "Stop drawing and playback before updating")
             return {"CANCELLED"}
-        bpy.app.timers.register(partial(finish, self.filepath), first_interval=0.1)
+        if not updater.queue_zip(self.filepath):
+            self.report({"WARNING"}, "Finish the running job or update first")
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -1162,7 +1163,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     anim_count: IntProperty(default=120,min=1)
     anim_from: choices("A B C","A")
     anim_to: choices("A B C","B")
-    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups","Light Effects"],1)],default="4")
+    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups","Light Effects","Setting"],1)],default="4")
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
@@ -1373,7 +1374,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2.8"
+    bl_label="Formation Toolkit  4.2.9"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1394,6 +1395,11 @@ class FORMATION_PT_main(bpy.types.Panel):
         enabled=getattr(s,"rcsa_bloom_enable",False)
         bloom.operator("formation_fix.bloom",text="Bloom",icon="CHECKBOX_HLT" if enabled else "CHECKBOX_DEHLT",depress=enabled)
         layout.prop(p,"tool",text="")
+        if p.tool=="12":
+            updater.panel(layout,context)
+            return
+        if updater.available(context):
+            layout.label(text="New update available",icon="INFO")
         head=layout.column()
         head.enabled=not brush.ACTIVE
         if p.tool!="11" and not (p.tool=="8" and (s.drone_brush.kind=="ERASER" or not s.drone_brush.lock)): head.prop(p,"margin",text="Area margin (m)")
@@ -1463,13 +1469,61 @@ class FORMATION_PT_main(bpy.types.Panel):
         if suggestible and jobs.proposal and jobs.proposal[2]==wm.formation_status and jobs.proposal[0][0]==s.session_uid and jobs.proposal[3]==p.tool:
             layout.operator("formation_fix.suggest",text="Apply Suggestion",icon="CHECKMARK").apply_inputs=True
             layout.label(text="Settings only. No keyframes.")
-        layout.separator()
-        if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
+
+
+class FORMATION_OT_github_update(bpy.types.Operator):
+    bl_idname="formation_fix.github_update"
+    bl_label="Formation Toolkit Update"
+    action: bpy.props.StringProperty()
+
+    @classmethod
+    def description(cls,context,properties):
+        return {
+            "CHECK":("Check GitHub for newer releases","ตรวจหารุ่นใหม่บน GitHub"),
+            "INSTALL":("Verify and install the Toolkit with GroundView","ตรวจสอบและติดตั้งชุดโปรแกรมพร้อม GroundView"),
+            "NOTES":("Show release notes","อ่านบันทึกการเปลี่ยนแปลง"),
+            "CANCEL":("Stop the background request","ยกเลิกการเชื่อมต่อ"),
+            "ROLLBACK":("Restore the previous local ZIP including GroundView","คืนรุ่นก่อนหน้าพร้อม GroundView")
+        }.get(properties.action,("Updates","อัปเดต"))[language.settings(context).doc_lang=="TH"]
+
+    def invoke(self,context,event):
+        if self.action in {"ROLLBACK","INSTALL"}:
+            message="Restore the previous installation?" if self.action=="ROLLBACK" else "Install the GitHub release and reload the add-on?"
+            return context.window_manager.invoke_confirm(self,event,message=message)
+        return self.execute(context)
+
+    def execute(self,context):
+        if self.action=="CHECK":
+            updater.start()
+        elif self.action=="INSTALL":
+            updater.start(download=True)
+        elif self.action=="CANCEL":
+            updater.cancel()
+        elif self.action=="NOTES":
+            updater.notes=not updater.notes
+        elif self.action=="ROLLBACK":
+            try:
+                path=updater.config()/"previous.zip"
+                with updater.zipfile.ZipFile(path) as archive:
+                    tag=archive.comment.decode("ascii")
+                if not updater.queue_zip(path,tag):
+                    raise ValueError("Finish active work before rollback")
+                language.settings(context).auto_install=False
+            except Exception as exc:
+                self.report({"ERROR"},str(exc))
+                return {"CANCELLED"}
+        else:
+            return {"CANCELLED"}
+        updater.redraw()
+        return {"FINISHED"}
+
 
 classes=(selection.FORMATION_UL_palettes,selection.RampTool,jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
 from . import brush, language
+from . import updater
 
 language.prepare(FORMATION_Settings,brush.BrushSettings,classes)
+classes=(FORMATION_OT_github_update,)+classes
 
 def register():
     bpy.types.WindowManager.formation_light=bpy.props.EnumProperty(items=[
@@ -1482,6 +1536,7 @@ def register():
 
     brush.register()
     language.register()
+    updater.register()
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         handlers.append(clear_preview)
 
@@ -1490,6 +1545,7 @@ def unregister():
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         if clear_preview in handlers:
             handlers.remove(clear_preview)
+    updater.unregister()
     language.unregister()
     brush.unregister()
     del bpy.types.Scene.formation_kit

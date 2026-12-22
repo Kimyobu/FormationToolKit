@@ -1,12 +1,21 @@
 # Formation Toolkit
 
-**Formation Toolkit 4.2.8** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip) · [Animation guide](ADVANCED.md)
+**Formation Toolkit 4.2.9** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.9/FormationToolkit_4.2.9_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 **ภาษาไทย** · [English](README.en.md)
 
-## ภาษาและการตั้งค่า
+## 12 Setting · ภาษาและการอัปเดต
 
-เปิด **Language / ภาษา** ด้านบนแถบ Formation หรือไปที่ Preferences → Add-ons → RCSA Formation Toolkit เลือก **UI Lang** สำหรับเมนู และ **Doc Lang** สำหรับคำอธิบายเมื่อชี้เมาส์ได้แยกกัน (EN / TH) เปิด Tooltips ใน Blender เพื่ออ่านคำอธิบาย ปุ่มของ Blender และ RCSA ใช้ภาษาของเจ้าของเครื่องมือ ข้อความวิเคราะห์และรายงานยังเป็นอังกฤษ
+**ติดตั้งจาก 4.2.8** สำรองฉาก ปิด GroundView หยุดเล่น แล้วใช้ Update from ZIP เลือก ZIP ของ 4.2.9 ครั้งเดียว สำหรับรุ่นถัดไปเปิด **Formation → 12 Setting** เพื่ออัปเดตจาก GitHub
+
+- เปิด Allow Online Access ใน Preferences ของ Blender สำหรับการตรวจผ่าน GitHub หรือใช้ Update from ZIP แบบออฟไลน์
+- ระบบตรวจทุก 24 ชั่วโมงเมื่อเปิด Blender อยู่ ใช้ Stable เป็นค่าเริ่มต้น เลือก Beta เพื่อรวมรุ่นทดลอง
+- กด Check for Updates → What's New → Download & Install เมื่อต้องการติดตั้งรุ่นใหม่ ระบบจะตรวจ SHA-256 และเวอร์ชัน Blender ก่อนติดตั้งพร้อม GroundView
+- Auto Install ปิดไว้ตอนเริ่มต้น ถ้าเปิด ระบบจะติดตั้งเมื่อพบรุ่นใหม่ระหว่างตรวจอัตโนมัติในฉากที่ไม่มีการแก้ไขค้างอยู่และไม่มีงานของ Toolkit ทำงาน
+- Roll Back จะปรากฏเมื่อระบบใหม่นี้เคยสำรองรุ่นก่อนหน้าแล้ว ใช้คืนได้หนึ่งรุ่น การติดตั้งจาก 4.2.8 ผ่านตัวอัปเดตเก่ายังไม่สร้างสำเนานี้
+
+
+เปิด **Formation → 12 Setting → Language** หรือไปที่ Preferences → Add-ons → RCSA Formation Toolkit เลือก **UI Lang** สำหรับเมนู และ **Doc Lang** สำหรับคำอธิบายเมื่อชี้เมาส์ได้แยกกัน (EN / TH) เปิด Tooltips ใน Blender เพื่ออ่านคำอธิบาย ปุ่มของ Blender และ RCSA ใช้ภาษาของเจ้าของเครื่องมือ ข้อความวิเคราะห์และรายงานยังเป็นอังกฤษ
 
 ค่าเริ่มต้นของฉากใหม่ใช้รัศมีโดรน 1.0 เปิด Repair Precision และ Use RCSA Palette และใช้แปรง Live ซึ่งสร้างโดรนทันทีที่วาด เลือก Hold ถ้าต้องการร่างก่อน ค่าที่บันทึกไว้แล้วในฉากเดิมยังมีผล
 
@@ -43,7 +52,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ## การติดตั้งบน Windows 64 บิต
 
-ใช้ **Blender 5.3** ติดตั้ง RCSA EDU ก่อน แล้วติดตั้ง Formation Toolkit 4.2.8 จากลิงก์ด้านล่าง เก็บไฟล์ทั้งสองเป็น ZIP
+ใช้ **Blender 5.3** ติดตั้ง RCSA EDU ก่อน แล้วติดตั้ง Formation Toolkit 4.2.9 จากลิงก์ด้านล่าง เก็บไฟล์ทั้งสองเป็น ZIP
 
 ### 1. ติดตั้ง Blender
 
@@ -59,7 +68,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ### 3. ติดตั้ง Formation Toolkit
 
-1. ดาวน์โหลด [FormationToolkit_4.2.8_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
+1. ดาวน์โหลด [FormationToolkit_4.2.9_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.9/FormationToolkit_4.2.9_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
 2. กลับไปที่ **Edit → Preferences → Add-ons → เมนูลูกศรลง → Install from Disk…** เลือก ZIP ของ Toolkit แล้วกดยืนยัน
 3. ค้นหา **RCSA Formation Toolkit** แล้วตรวจว่าเปิดใช้งานอยู่ ปิด Preferences แล้วเปิดแถบด้านขวาของ **3D Viewport** หากเห็นแท็บ **Formation** ควบคู่กับ **RCSA Tool** ก็พร้อมเริ่มใช้งาน
 
@@ -76,5 +85,5 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ## อ่านต่อ
 
-- [คู่มือขั้นสูงและการอัปเดต (อังกฤษ)](ADVANCED.md) รวมวิธีใช้ Smart Timing และโมดูล 09–11
+- [คู่มือขั้นสูงและการอัปเดต (อังกฤษ)](ADVANCED.md) รวมวิธีใช้ Smart Timing และโมดูล 09–12
 - [ผลทดสอบประสิทธิภาพและวิธีทดสอบ](BENCHMARK.md) · [ซอร์สโค้ด GroundView](https://github.com/Kimyobu/GroundView)

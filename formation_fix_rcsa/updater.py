@@ -1,5 +1,11 @@
 """Install a trusted Toolkit ZIP after Blender returns from the file selector."""
 import ast
+from functools import lru_cache
+import hashlib
+import json
+import subprocess
+import time
+import textwrap
 import importlib
 from pathlib import Path
 import sys
@@ -10,9 +16,12 @@ import addon_utils
 import bpy
 
 MODULE = "formation_fix_rcsa"
+if "version_key" not in globals() and __package__:
+    from .release_client import version_key
 
 
-def unpack(path, destination):
+
+def unpack(path, destination, expected=None):
     with zipfile.ZipFile(path) as package:
         allowed = {"__init__.py", "brush.py", "groundview.py", "selection.py", "timeline.py",
                    "updater.py", "jobs.py", "worker.py", "spatial.py", "boundary.py",
@@ -40,6 +49,8 @@ def unpack(path, destination):
                  and any(isinstance(t, ast.Name) and t.id == "bl_info" for t in n.targets)), {})
     if info.get("name") != "RCSA Formation Toolkit" or not info.get("version"):
         raise ValueError("Invalid Formation Toolkit package")
+    if expected and tuple(info["version"]) != version_key(expected)[:3]:
+        raise ValueError("Package version differs from release")
     if tuple(info.get("blender", ())) > bpy.app.version:
         raise ValueError("This release needs a newer Blender version")
     for filename in ("brush.py", "selection.py", "timeline.py", "groundview.py", "GroundView.exe",
@@ -64,12 +75,62 @@ def reload_toolkit():
     return ".".join(map(str, module.bl_info["version"]))
 
 
-def install(path):
+
+def config():
+    return Path(bpy.utils.user_resource("CONFIG",path="formation_toolkit",create=True))
+
+
+@lru_cache(maxsize=1)
+def installed():
+    module = sys.modules[MODULE]
+    version = tuple(module.bl_info["version"])
+    marker = Path(__file__).with_name(".release-tag")
+    try:
+        tag = marker.read_text(encoding="ascii").strip()
+        if version_key(tag)[:3]==version:
+            return tag
+    except (OSError,ValueError):
+        pass
+    return "v"+".".join(map(str,version))
+
+
+def sha(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+
+def blocked(automatic=False):
+    from . import brush, jobs
+    ctx = bpy.context
+    return bool(jobs.active or brush.ACTIVE or brush.DRAFT or
+                any(w.screen and w.screen.is_animation_playing for w in ctx.window_manager.windows) or
+                bpy.app.is_job_running("RENDER") or
+                (automatic and (bpy.data.is_dirty or ctx.mode!="OBJECT")))
+
+
+def install(path,expected=None,digest=None):
     current = Path(__file__).resolve().parent
-    with tempfile.TemporaryDirectory(prefix=".formation-update-", dir=current.parent) as folder:
-        staged = unpack(path, Path(folder))
-        backup = Path(folder) / "previous"
-        addon_utils.disable(MODULE, default_set=False)
+    if current.name!=MODULE or not (current/"GroundView.exe").is_file():
+        raise ValueError("Update a packaged installation, not a source checkout")
+    if digest and sha(path)!=digest:
+        raise ValueError("Package checksum changed")
+    previous = config()/"previous.zip"
+    with tempfile.TemporaryDirectory(prefix=".formation-update-",dir=current.parent) as folder:
+        stage = Path(folder)
+        staged = unpack(path,stage,expected)
+        if expected:
+            (staged/".release-tag").write_text(expected,encoding="ascii")
+        backup = stage/"previous"
+        # Keep one offline recovery package outside the add-on directory.
+        with tempfile.TemporaryDirectory(dir=previous.parent) as tmp:
+            snapshot = Path(tmp)/"snapshot.zip"
+            with zipfile.ZipFile(snapshot,"w",zipfile.ZIP_STORED) as out:
+                out.comment = installed().encode("ascii")
+                for f in current.iterdir():
+                    if f.is_file() and f.suffix in {".py",".png",".exe"}:
+                        out.write(f,MODULE+"/"+f.name)
+            snapshot.replace(previous)
+        addon_utils.disable(MODULE,default_set=False)
         try:
             current.rename(backup)
             staged.rename(current)
@@ -83,17 +144,260 @@ def install(path):
             raise
 
 
-def finish(path):
+def finish(path,expected=None,digest=None,automatic=False):
     try:
-        message = "Formation Toolkit " + install(path) + " enabled"
+        if blocked(automatic):
+            raise ValueError("Stop active work and try again")
+        message = "Formation Toolkit " + install(path,expected,digest) + " enabled"
     except Exception as exc:
         message = f"Update failed: {exc}"
     print(message)
     wm = bpy.context.window_manager
-    if hasattr(wm, "formation_status"):
+    if hasattr(wm,"formation_status"):
         wm.formation_status = message
-    for window in wm.windows:
-        for area in window.screen.areas:
-            area.tag_redraw()
+    redraw()
     if not bpy.app.background:
-        wm.popup_menu(lambda menu, ctx: menu.layout.label(text=message), title="Formation Toolkit")
+        wm.popup_menu(lambda menu,ctx:menu.layout.label(text=message),title="Formation Toolkit")
+
+
+task = None
+pending = None
+latest = None
+channel = None
+status = ""
+notes = False
+percent = 0.0
+next_check = 0.0
+
+
+def prefs(ctx):
+    from . import language
+    return language.settings(ctx)
+
+
+def online():
+    return bpy.app.online_access
+
+
+def redraw():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type=="VIEW_3D": area.tag_redraw()
+
+
+def available(ctx):
+    return bool(latest and channel==prefs(ctx).channel and version_key(latest["tag"])>version_key(installed()))
+
+
+def restore_cache(preference):
+    global channel,next_check,latest,status,notes
+    channel = preference.channel
+    next_check = 0.0
+    latest = None
+    status = ""
+    notes = False
+    cache = config()/("checked-"+channel+".json")
+    try:
+        data = json.loads(cache.read_text(encoding="utf8"))
+        info = data["release"]
+        if not all(isinstance(info[k],str) for k in ("tag","sha","notes")):
+            return
+        version_key(info["tag"])
+        # The cache is for display only. The worker fetches fresh metadata
+        # and checks both the tag and digest again before any download.
+        next_check = min(float(data["next"]),time.time()+86400)
+        latest = info
+        status = "New update available" if available(bpy.context) else "Last check: up to date"
+    except (OSError,KeyError,TypeError,ValueError):
+        pass
+    redraw()
+
+
+def apply_pending():
+    global pending
+    path,tag,digest,auto,folder = pending
+    pending = None
+    try:
+        if tag and digest and (not online() or not available(bpy.context) or
+                (auto and not (prefs(bpy.context).auto_install and prefs(bpy.context).check_updates))):
+            return
+        finish(path,tag,digest,auto)
+    finally:
+        if folder: folder.cleanup()
+
+
+def queue_zip(path,tag=None,digest=None,auto=False,folder=None):
+    global pending
+    if task or pending or blocked(auto): return False
+    pending = (path,tag,digest,auto,folder)
+    bpy.app.timers.register(apply_pending,first_interval=0.1)
+    return True
+
+
+def start(download=False,automatic=False):
+    global task,channel,latest,status,percent,notes
+    if task or pending: return
+    if not online():
+        status = "Enable Allow Online Access in Blender Preferences or use Update from ZIP."
+        return
+    if download and not available(bpy.context): return
+    channel = prefs(bpy.context).channel
+    folder = tempfile.TemporaryDirectory(prefix="formation-fetch-")
+    client = Path(__file__).with_name("release_client.py")
+    if not client.exists(): client = Path(__file__)
+    args = [str(Path(sys.prefix)/"bin"/"python.exe"),"-I",str(client),folder.name,channel]
+    if download:
+        args.extend([latest["tag"],latest["sha"]])
+    else:
+        latest = None
+        notes = False
+    try:
+        child = subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except OSError as exc:
+        folder.cleanup()
+        status = str(exc)
+        return
+    task = (child,folder,download,automatic,time.monotonic())
+    status = "Downloading Toolkit with GroundView" if download else "Checking GitHub"
+    percent = 0.0
+    redraw()
+
+
+def cancel(reason="Canceled"):
+    global task,status
+    if task:
+        child,folder,*_ = task
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        task = None
+        folder.cleanup()
+    status = reason
+    redraw()
+
+
+def poll():
+    global latest,status,task,percent,next_check
+    child,folder,download,automatic,began = task
+    ctx = bpy.context
+    p = prefs(ctx)
+    path = Path(folder.name)/"package.zip"
+    if not online() or channel!=p.channel or (automatic and not p.check_updates):
+        cancel()
+        return
+    if time.monotonic()-began>300:
+        cancel("GitHub timed out. Try again later.")
+        return
+    if child.poll() is None:
+        if download and path.exists():
+            percent = min(.99,path.stat().st_size/latest["size"])
+            redraw()
+        return
+    task = None
+    try:
+        result = json.loads((path.parent/"result.json").read_text(encoding="utf8"))
+        if "error" in result:
+            status = result["error"]
+            return
+        latest = result["release"]
+        status = "New update available" if available(ctx) else "Up to date"
+        if download:
+            if available(ctx) and (not automatic or p.auto_install) and queue_zip(
+                    path,latest["tag"],latest["sha"],automatic,folder):
+                folder = None
+                status = "Installing verified package"
+            else:
+                status = "Installation deferred. Finish active work and retry."
+        else:
+            next_check = time.time()+86400
+            cache = config()/("checked-"+channel+".json")
+            cache.write_text(json.dumps({"next":next_check,"release":latest}),encoding="utf8")
+            if automatic and p.auto_install and available(ctx) and not blocked(True):
+                start(True,True)
+    finally:
+        if folder: folder.cleanup()
+        redraw()
+
+
+def tick():
+    global next_check,status
+    try:
+        if task:
+            poll()
+        elif not pending:
+            p = prefs(bpy.context)
+            if channel!=p.channel:
+                restore_cache(p)
+            if p.check_updates and online() and time.time()>=next_check:
+                next_check = time.time()+3600
+                start(automatic=True)
+    except Exception as exc:
+        next_check = time.time()+3600
+        cancel("Update check failed: "+str(exc)[:120])
+    return .2 if task else 1.0
+
+
+def panel(layout,context):
+    from . import language
+    p = prefs(context)
+    box = layout.box()
+    box.label(text="Language",icon="WORLD")
+    language.languages(box,p)
+    box = layout.box()
+    box.label(text="Updates",icon="FILE_REFRESH")
+    box.label(text="Formation Toolkit  "+installed())
+    box.label(text="Includes GroundView",icon="PACKAGE")
+    row = box.column()
+    row.enabled = not (task or pending)
+    row.prop(p,"channel",text="Update Channel")
+    row.prop(p,"check_updates",text="Check every 24 hours")
+    if p.check_updates:
+        row.prop(p,"auto_install",text="Auto Install")
+    if not online():
+        box.label(text="Blender online access disabled",icon="INFO")
+    selected = latest and channel==p.channel
+    if selected:
+        box.label(text="GitHub  "+latest["tag"])
+    if status and (not latest or selected):
+        for line in textwrap.wrap(status,34):
+            box.label(text=line)
+    def button(parent,action,text,icon):
+        parent.operator("formation_fix.github_update",text=text,icon=icon).action=action
+    if task:
+        if task[2]:
+            box.progress(factor=percent,text=f"{percent:.0%}")
+        button(box,"CANCEL","Cancel Download" if task[2] else "Cancel","CANCEL")
+    elif not pending:
+        net = box.column(align=True)
+        net.enabled = online()
+        button(net,"CHECK","Check for Updates","FILE_REFRESH")
+        if available(context):
+            button(net,"INSTALL","Download & Install","IMPORT")
+        if selected:
+            button(box,"NOTES","What's New","TRIA_DOWN" if notes else "TRIA_RIGHT")
+            if notes:
+                for line in latest["notes"].splitlines():
+                    for part in textwrap.wrap(line,36): box.label(text=part)
+        box.operator("formation_fix.update_zip",icon="FILE_FOLDER")
+        if (config()/"previous.zip").exists():
+            button(box,"ROLLBACK","Roll Back","LOOP_BACK")
+    if context.window_manager.formation_status.startswith(("Formation Toolkit ","Update failed")):
+        for line in textwrap.wrap(context.window_manager.formation_status,34):
+            layout.label(text=line)
+
+
+def register():
+    global next_check
+    next_check = 0.0
+    if not bpy.app.background and not bpy.app.timers.is_registered(tick):
+        bpy.app.timers.register(tick,first_interval=5,persistent=True)
+
+
+def unregister():
+    global pending
+    for fn in ((tick,apply_pending) if pending else (tick,)):
+        if bpy.app.timers.is_registered(fn): bpy.app.timers.unregister(fn)
+    if task: cancel()
+    if pending and pending[-1]: pending[-1].cleanup()
+    pending = None

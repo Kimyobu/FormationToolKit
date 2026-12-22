@@ -6,14 +6,17 @@ import zipfile
 root = Path(__file__).resolve().parent
 addon = root / "formation_fix_rcsa"
 viewer = Path(sys.argv[1]).resolve(strict=True)
-output = root / "FormationToolkit_4.2.8_Windows_x64.zip"
+output = root / "FormationToolkit_4.2.9_Windows_x64.zip"
 
 
 def packaged_source(source):
     # Beta 7 and earlier accept a fixed set of module names. Bundle the panel
     # helpers with selection.py for these installations, keeping source modular.
     code = source.read_text(encoding="utf-8")
-    if source.name == "selection.py":
+    if source.name == "updater.py":
+        # Keep the file list compatible with already-installed ZIP updaters.
+        code = (addon / "release_client.py").read_text(encoding="utf-8") + "\n" + code
+    elif source.name == "selection.py":
         code += "\n\n" + (addon / "language.py").read_text(encoding="utf-8")
     elif source.name == "__init__.py":
         marker = "from . import brush, language"
@@ -26,7 +29,7 @@ def packaged_source(source):
 
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
     for source in sorted(addon.iterdir()):
-        if source.suffix == ".py" and source.name != "language.py":
+        if source.suffix == ".py" and source.name not in {"language.py","release_client.py"}:
             archive.writestr(str(source.relative_to(root).as_posix()), packaged_source(source))
         elif source.suffix == ".png":
             archive.write(source, source.relative_to(root))

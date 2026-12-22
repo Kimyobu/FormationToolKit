@@ -12,3 +12,4 @@ jobs:
           persist-credentials: false
       - run: python3 -m compileall -q .
       - run: python3 checks.py
+      - run: python3 tests/test_release_client.py
