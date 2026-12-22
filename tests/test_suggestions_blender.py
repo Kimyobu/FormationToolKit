@@ -56,7 +56,7 @@ find()
 accept()
 assert kit.jobs.run_sync(kit.selection.motion(s,ds,p,True)).startswith("Preview")
 assert snapshot()==original
-assert p.motion_axis=="Y" and p.motion_amp>.6
+assert p.motion_axis=="X" and 0<p.motion_amp<.65
 s.rcsa_safety_prox_dist=2
 p.tool="8"
 p.gap=1

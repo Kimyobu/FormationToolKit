@@ -1,13 +1,13 @@
 # Formation Toolkit
 
-**สาขาเบตา · 4.2 Beta 3** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+**สาขาเบตา · 4.2 Beta 4** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
 
 **ภาษาไทย** · [English](README.en.md)
 
 ## Find Suggestion
 กด **Find Suggestion** เพื่อดูค่าเดิมและค่าที่เสนอ จากนั้นกด **Apply Suggestion** เพื่อเติมในช่องตั้งค่าเท่านั้น ตรวจ Preview แล้วจึงกด Apply หรือ Bake เอง หากเปลี่ยนฉากหรือค่าระหว่างนั้นให้ค้นใหม่
 
-- **09 Model & Animation** คงเอฟเฟกต์และเฟรมก่อน ลด Amplitude และลองแกนอื่นถ้าเหลือการขยับต่ำกว่า 25% ของระยะที่ความเร็วอนุญาต ลดรอบเฉพาะกรณีมีไม่ถึง 8 เฟรมต่อรอบ
+- **09 Model & Animation** คงเอฟเฟกต์ ช่วงเฟรม และ Move Axis เสมอ ปรับ Amplitude บนแกนเดิม ลดรอบเฉพาะกรณีมีไม่ถึง 8 เฟรมต่อรอบ
 - **01–05** รักษาต้นแบบและจำนวนโดรน ลองเปลี่ยนระยะห่าง ตรวจเฉพาะรูปปลายทาง
 - **07 Fix Timeline** ลองซ่อมทศนิยม จับคู่ใหม่ หรือปรับการหลบก่อนยืดเวลา ค่า Min frames เป็นจำนวนเฟรมขั้นต่ำ ตั้ง 0 เพื่อกลับเป็นอัตโนมัติ ปุ่ม Apply Suggested Timing เดิมเขียนคีย์จริง
 - **08 Drone Brush** แนะนำค่าเริ่มต้นสำหรับเส้นถัดไปเท่านั้น **10 LED & Groups** คงจุดเริ่มและหลบคีย์สีภายในช่วง ตรวจคีย์ปลายช่วงก่อนสร้างจริง

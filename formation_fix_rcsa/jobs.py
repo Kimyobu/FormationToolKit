@@ -300,25 +300,11 @@ def motion_options(scene,objects,p):
             if not attempt: break
         else:
             hi=amp
-    if best and lo>=cap*.25:
-        changes["motion_amp"]=lo
-        return changes,best
-    if p.motion_kind in {"SINE_WAVE","FLAG","RIPPLE","BIRD_FLAP","SWAY","NOISE_WAVE"}:
-        for axis in "YZX":
-            if axis==p.motion_axis: continue
-            changes["motion_axis"]=axis
-            for fraction in (1.,.5,.25):
-                amp=float(np.float32(cap*fraction))
-                if amp<.001: break
-                check,_=yield from test(amp)
-                if check.startswith("Preview"):
-                    changes["motion_amp"]=amp
-                    return changes,"Alternate axis. Same effect and frames. | "+check
     if best:
-        changes.pop("motion_axis",None)
         changes["motion_amp"]=lo
-        return changes,"Small motion. Check visibility. | "+best
-    return {},"No usable amplitude found. Check initial spacing or neighbors. | "+report
+        warning="Small motion. Check visibility. | " if lo<cap*.25 else ""
+        return changes,warning+best
+    return {},"No usable amplitude on the selected axis. Check initial spacing or neighbors. | "+report
 
 
 def pose_options(scene,p):
