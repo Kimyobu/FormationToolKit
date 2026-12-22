@@ -15,7 +15,7 @@ DRAFT = None
 AXES = {'XZ':(0,2,1),'XY':(0,1,2),'YZ':(1,2,0)}
 
 class BrushSettings(bpy.types.PropertyGroup):
-    mode: EnumProperty(items=[('HOLD','Hold','Preview strokes before creating drones'),('LIVE','Live','Add new drones as you draw')])
+    mode: EnumProperty(default='LIVE',items=[('HOLD','Hold','Preview strokes before creating drones'),('LIVE','Live','Add new drones as you draw')])
     kind: EnumProperty(items=[(k,k.title(),'') for k in ('FREEHAND','LINE','POLYLINE','BEZIER','DOT','ERASER')])
     plane: EnumProperty(items=[(k,k,'') for k in AXES])
     depth: FloatProperty(default=0,precision=2)
@@ -803,21 +803,25 @@ def panel(layout,context):
     col=locked()
     col.prop(b,'plane',text="Plane")
     col.prop(b,'depth',text="Depth "+'XYZ'[AXES[b.plane][2]])
-    col.prop(p,'target',text='Add limit' if b.mode=='LIVE' else ('Add count' if p.append else 'Target'))
-    col.prop(p,'gap',text='Spacing (m)')
-    col.prop(p,'radius',text='Radius')
-    col.prop(p,'maximum',text='Max new')
-    if b.mode=='HOLD': col.prop(p,'append',text='Append group')
-    col.prop(p,'keyframe',text='Auto Keyframe')
-    col.prop(b,'avoid',text='Prevent overlap')
-    col.prop(b,'lock',text='Flight Area Lock')
+    # Keep invalid session inputs accessible even when starting with the eraser.
+    if b.kind!='ERASER' or (b.mode=='HOLD' and d) or p.target<1 or p.gap<.001 or (
+            p.maximum and p.target>p.maximum and (p.append or b.mode=='LIVE')):
+        col.prop(p,'target',text='Add limit' if b.mode=='LIVE' else ('Add count' if p.append else 'Target'))
+        col.prop(p,'gap',text='Spacing (m)')
+        col.prop(p,'radius',text='Radius')
+        col.prop(p,'maximum',text='Max new')
+        if b.mode=='HOLD': col.prop(p,'append',text='Append group')
+        col.prop(p,'keyframe',text='Auto Keyframe')
+        col.prop(b,'avoid',text='Prevent overlap')
+        col.prop(b,'lock',text='Flight Area Lock')
     if b.kind=='FREEHAND':
         layout.prop(b,'stabilizer',text='Stabilizer')
         layout.prop(b,'smooth',text='Smooth')
-    layout.prop(p,'color',text='Color')
-    layout.prop(b,'eraser',text='Eraser (m)')
+    if b.kind!='ERASER': layout.prop(p,'color',text='Color')
+    if b.kind=='ERASER' or (ACTIVE and d and d.hidden):
+        layout.prop(b,'eraser',text='Eraser (m)')
     if b.mode=='LIVE':
-        layout.prop(b,'scope',text='Erase')
+        if b.kind=='ERASER' or b.scope!='SESSION': layout.prop(b,'scope',text='Erase')
         if b.scope=='SELECTED':
             layout.label(text=f"Selected at start: {len(d.selected)}" if d else "Select drones before starting")
         if b.scope!='SESSION' or (d and d.hidden):
@@ -828,9 +832,9 @@ def panel(layout,context):
     elif b.kind=='ERASER':
         layout.label(text="Draft only. Use Live for objects.")
     row=layout.row()
-    row.prop(b,'mirror',text='Mirror')
+    if b.kind!='ERASER': row.prop(b,'mirror',text='Mirror')
     row.prop(b,'snap',text='Snap Grid')
-    if b.mirror: layout.prop(b,'mirror_at',text='Mirror at '+'XYZ'[AXES[b.plane][0]])
+    if b.kind!='ERASER' and b.mirror: layout.prop(b,'mirror_at',text='Mirror at '+'XYZ'[AXES[b.plane][0]])
     if b.snap: layout.prop(b,'grid',text='Grid (m)')
     def action(row,k,title):
         row.operator('formation_fix.brush_action',text=title).action=k

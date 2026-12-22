@@ -503,13 +503,22 @@ def gradient_signature(scene):
             tuple((e.position,tuple(e.color)) for e in ramp.elements))
 
 
+AXIS_EFFECTS={"AURORA","COMET","RAINBOW"}
+
+
 def light_values(points,p,frames,colors,ramp=None):
     """Use the start pose for a pattern that travels with each drone."""
     q=points-points.mean(0)
     x,y,z=q.T
     scale=max(float(np.ptp(q,axis=0).max()),.001)
     x,y,z=x/scale,y/scale,z/scale
-    if np.ptp(z)<1e-6: z=y
+    if p.fx_kind in AXIS_EFFECTS:
+        primary="XYZ".index(p.fx_axis)
+        cross=[i for i in (2,1,0) if i!=primary]
+        x=q[:,primary]/scale
+        z=q[:,cross[0]]/scale
+        if np.ptp(z)<1e-6: z=q[:,cross[1]]/scale
+    elif np.ptp(z)<1e-6: z=y
     r=np.hypot(x,z)
     angle=np.arctan2(z,x)/(2*np.pi)
     t=np.linspace(0,p.fx_cycles,frames)[:,None]
@@ -651,7 +660,7 @@ def light_panel(layout,context):
         box.prop(p,"fx_palette",toggle=True)
         if p.fx_palette: palette_controls(box,s,rcsa)
         else: custom_controls(box,s,rcsa)
-    else:
+    elif p.fx_tab=="COLOR" or p.fx_kind!="RAINBOW":
         row=box.row(align=True)
         row.prop(s,"rcsa_color_1",text="")
         row.operator("rcsa.swap_colors",text="",icon="UV_SYNC_SELECT")
@@ -669,6 +678,7 @@ def light_panel(layout,context):
         return
     layout.prop(p,"fx_scope",text="Drones")
     layout.prop(p,"fx_kind",text="Effect")
+    if p.fx_kind in AXIS_EFFECTS: layout.prop(p,"fx_axis",text="Move Axis")
     if p.fx_kind=="RAINBOW" and not p.fx_gradient: layout.label(text="Rainbow uses its own spectrum")
     row=layout.row(align=True)
     row.prop(s,"rcsa_light_start_frame",text="Start")

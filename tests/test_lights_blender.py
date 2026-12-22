@@ -44,6 +44,8 @@ p.fx_kind="RAINBOW"
 print(kit.jobs.run_sync(kit.selection.light_bake(s,p,False)))
 assert all(o.animation_data.action!=actions[k] for k,o in enumerate(ds) if k>=120)
 assert not p.fx_gradient
+assert p.fx_palette and p.repair_precision and p.radius==1 and s.drone_brush.mode=='LIVE'
+p.fx_palette=False
 p.fx_gradient=True
 ramp=rcsa.color_ramp.ensure_custom_ramp(s).color_ramp
 while len(ramp.elements)>2: ramp.elements.remove(ramp.elements[1])

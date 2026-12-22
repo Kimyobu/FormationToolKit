@@ -1,10 +1,20 @@
 # Formation Toolkit
 
-**สาขาเบตา · 4.2 Beta 7** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+**สาขาเบตา · 4.2 Beta 8** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
 
 **ภาษาไทย** · [English](README.en.md)
 
+## ภาษาและการตั้งค่า
+
+เปิด **Language / ภาษา** ด้านบนแถบ Formation หรือไปที่ Preferences → Add-ons → RCSA Formation Toolkit เลือก **UI Lang** สำหรับเมนู และ **Doc Lang** สำหรับคำอธิบายเมื่อชี้เมาส์ได้แยกกัน (EN / TH) เปิด Tooltips ใน Blender เพื่ออ่านคำอธิบาย ปุ่มของ Blender และ RCSA ใช้ภาษาของเจ้าของเครื่องมือ ข้อความวิเคราะห์และรายงานยังเป็นอังกฤษ
+
+ค่าเริ่มต้นของฉากใหม่ใช้รัศมีโดรน 1.0 เปิด Repair Precision และ Use RCSA Palette และใช้แปรง Live ซึ่งสร้างโดรนทันทีที่วาด เลือก Hold ถ้าต้องการร่างก่อน ค่าที่บันทึกไว้แล้วในฉากเดิมยังมีผล
+
+ตัวเลือกจะเปลี่ยนตามโมดูลและรูปแบบงาน เช่น เมื่อระยะขั้นต่ำมากกว่า 0 ระบบปรับขนาดจากระยะนั้น หากต้องการกำหนดขนาดเองให้ตั้งระยะขั้นต่ำเป็น 0 แล้วตรวจระยะอีกครั้งก่อนใช้
+
 ## 11 Light Effects
+
+ใน **Extra FX** เลือก **Aurora, Rainbow หรือ Comet** เพื่อใช้ **Move Axis** ตามแกนโลก X, Y หรือ Z ค่าเริ่มต้น X ใช้ตำแหน่งโดรนที่เฟรมเริ่มในการไล่ไฟและไม่เปลี่ยนเส้นทางบิน เช่น อักษรบนระนาบ XZ ให้เลือก Z เพื่อไล่ไฟแนวตั้ง กด Reverse เพื่อกลับทิศ ถ้าโดรนทุกลำมีค่า Y เท่ากัน การเลือก Y จะไม่เห็นการไล่ตามความลึก
 
 ใน Extra FX เปิด **Custom Gradient → Use RCSA Palette** แล้วเลือกแถวจากตัวอย่าง 7 สี การแก้สีจะเปลี่ยน Palette ของ RCSA ด้วย ถ้าต้องการแก้แยก กด **Copy to Set Color** แล้วปิด **Use RCSA Palette** ใช้ **Save as RCSA Palette** เพื่อบันทึกเป็นชุดใหม่
 

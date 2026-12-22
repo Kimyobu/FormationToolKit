@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 6),
+    "version": (4, 2, 7),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -370,7 +370,7 @@ def formation(p,preview,wm,drawing=None,probe=None):
         raw=p.source.as_string() if p.source and not TEXT.strip() else p.grid
         GRID=literal_eval(raw) if raw.strip().startswith("[") else raw.strip().replace("/",chr(10)).splitlines()
         PALETTE={"R":(1,0,0),"W":(1,1,1),"B":(0,.15,1),"G":(0,1,0),"Y":(1,.65,0),"#":COLOR,"1":COLOR}
-        if p.palette.strip(): PALETTE.update(literal_eval(p.palette))
+        if not p.selected_only and not TEXT.strip() and p.palette.strip(): PALETTE.update(literal_eval(p.palette))
     def show(lines):
         wm.formation_status=" | ".join(lines)
         print(wm.formation_status)
@@ -722,6 +722,8 @@ def formation(p,preview,wm,drawing=None,probe=None):
             for col, ch in enumerate(line):
                 if ch in ". 0":
                     continue
+                if p.selected_only:
+                    PALETTE.setdefault(ch,COLOR)
                 if ch not in PALETTE:
                     return stop(f"Add '{ch}' to PALETTE first")
                 x = (col - (w-1)/2) * SPACING
@@ -1144,7 +1146,8 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     motion_flex: FloatProperty(name="Wing Flex",default=.6,min=0,max=3)
     motion_limit: BoolProperty(name="Auto Limit Speed",default=True)
     fx_tab: EnumProperty(items=[("COLOR","Set Color",""),("RCSA","RCSA",""),("EXTRA","Extra FX","")],default="EXTRA")
-    fx_palette: BoolProperty(name="Use RCSA Palette",default=False)
+    fx_axis: choices("X Y Z","X")
+    fx_palette: BoolProperty(name="Use RCSA Palette",default=True)
     fx_gradient: BoolProperty(name="Custom Gradient",default=False,
         description="Use the RCSA Set Color ramp for Extra FX without changing the Set Color mode")
     fx_scope: choices("SELECTED ALL A B C","SELECTED")
@@ -1164,7 +1167,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
     optimize_assignment: BoolProperty(name="Optimize Assignment",default=True)
-    repair_precision: BoolProperty(name="Repair Precision",default=False)
+    repair_precision: BoolProperty(name="Repair Precision",default=True)
     avoidance: EnumProperty(items=[("AUTO","Auto 3D",""),("DEPTH","Prefer Depth",""),
                                   ("PLANE","Keep Plane",""),("ORIGINAL","Original","")],default="AUTO")
     depth_axis: choices("X Y Z","Y")
@@ -1181,7 +1184,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     gap: FloatProperty(default=2,min=0,precision=3,description="ระยะคู่ใกล้สุด 0 เพื่อคงขนาดหรือพิกัด")
     center: FloatVectorProperty(size=3,default=(0,0,25),subtype='XYZ')
     color: FloatVectorProperty(size=3,default=(1,1,1),min=0,max=1,subtype='COLOR')
-    radius: FloatProperty(default=.35,min=.001)
+    radius: FloatProperty(default=1.0,min=.001)
     keyframe: BoolProperty(default=True)
     maximum: IntProperty(default=1000,min=0)
     plane: choices("XZ XY","XZ")
@@ -1240,6 +1243,21 @@ class FORMATION_OT_make(jobs.Job,bpy.types.Operator):
             self.report({'WARNING'},wm.formation_status[:180])
         return {'FINISHED'}
 
+def uses_plane(p):
+    if p.tool=="4":
+        return p.shape in {"CIRCLE","TRIANGLE","SQUARE","STAR","POLYGON","HEART","SPIRAL"}
+    if p.tool=="2":
+        # Avoid parsing large inputs on every redraw. Mixed paths need a plane too.
+        if p.source and len(p.source.lines)>100: return True
+        raw=p.source.as_string() if p.source else p.paths
+        if len(raw)>8192: return True
+        try:
+            return any(len(point)==2 for path in literal_eval(raw) for point in path)
+        except (TypeError,ValueError,SyntaxError,RecursionError):
+            return True
+    return p.tool in {"1","3"}
+
+
 def draw_tools(layout,p,context):
     t=p.tool
     prop=lambda key,title:layout.prop(p,key,text=title)
@@ -1266,16 +1284,16 @@ def draw_tools(layout,p,context):
         if t=="1":
             prop("text","Text")
             if not p.text.strip():
-                prop("grid","Grid")
+                if not p.source: prop("grid","Grid")
                 layout.label(text="/ = next row   . = empty")
                 prop("source","Grid text")
-                prop("palette","Palette")
-            prop("spacing","Spacing")
+                if not selected: prop("palette","Palette")
+            if not p.gap: prop("spacing","Spacing")
         elif t=="2":
-            prop("paths","Paths")
+            if not p.source: prop("paths","Paths")
             prop("source","Paths text")
             prop("points","Points only")
-            prop("unit","Unit")
+            if not p.gap: prop("unit","Unit")
         elif t=="3":
             prop("file","File")
             if not p.file: layout.label(text="Select an Image Empty")
@@ -1295,10 +1313,13 @@ def draw_tools(layout,p,context):
             if p.as_is and selected and p.selection_center:
                 layout.label(text="Model shifts to selected center",icon="INFO")
             elif p.as_is and p.gap: layout.label(text="Set distance 0 for exact XYZ",icon='INFO')
-        if not selected and not p.target and t!="1": prop("count","Sample count")
-        if t!="5": prop("plane","2D plane")
+        fixed_count=(t=="1" or (t=="2" and p.points) or (t=="3" and p.image_mode=="DOTS")
+                     or (t=="5" and p.model_mode=="VERTS"))
+        if not selected and not p.target and not fixed_count: prop("count","Sample count")
+        if uses_plane(p):
+            prop("plane","2D plane")
         if not (t=="5" and p.as_is):
-            if t in {"3","4","5"}: prop("size","Size")
+            if not p.gap and t in {"3","4","5"}: prop("size","Size")
             if not selected or not p.selection_center: prop("center","Offset" if t=="2" else "Center")
         if p.gap: layout.label(text="Distance overrides size",icon="INFO")
         if not selected:
@@ -1352,12 +1373,12 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2 Beta 7"
+    bl_label="Formation Toolkit  4.2 Beta 8"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
     def draw(self,context):
-        layout=self.layout
+        layout=language.panel(self.layout,context)
         if jobs.active:
             jobs.panel(layout)
             return
@@ -1375,8 +1396,8 @@ class FORMATION_PT_main(bpy.types.Panel):
         layout.prop(p,"tool",text="")
         head=layout.column()
         head.enabled=not brush.ACTIVE
-        head.prop(p,"margin",text="Area margin (m)")
-        if hasattr(s,"rcsa_safety_boundary_object"):
+        if p.tool!="11" and not (p.tool=="8" and (s.drone_brush.kind=="ERASER" or not s.drone_brush.lock)): head.prop(p,"margin",text="Area margin (m)")
+        if p.tool!="11" and hasattr(s,"rcsa_safety_boundary_object"):
             bound=s.rcsa_safety_boundary_object or bpy.data.objects.get("Area_Flight")
             layout.label(text=bound.name if bound else f"±{s.rcsa_safety_area_x:g} / ±{s.rcsa_safety_area_y:g} / Z {s.rcsa_safety_alt_min:g}–{2*s.rcsa_safety_alt_max:g} m")
 
@@ -1405,7 +1426,7 @@ class FORMATION_PT_main(bpy.types.Panel):
                 layout.label(text="Moving neighbors sampled at ¼ frame")
             layout.prop(p,"repair_precision")
             layout.prop(p,"optimize_assignment")
-            layout.label(text="Rematch final pose only, same colors")
+            if p.optimize_assignment: layout.label(text="Rematch final pose only, same colors")
             layout.prop(p,"avoidance",text="Avoidance")
             if p.avoidance!="ORIGINAL":
                 layout.prop(p,"depth_axis",text="Depth Axis")
@@ -1430,7 +1451,7 @@ class FORMATION_PT_main(bpy.types.Panel):
                 op=row.operator("formation_fix.run",text=f"Apply Suggested Timing ({suggestion[1][0][0]} - {suggestion[1][0][-1]})")
                 op.preview=False
                 op.suggested=True
-        suggestible=p.tool!="6" and (p.tool!="11" or p.fx_tab=="EXTRA") and not brush.ACTIVE and hasattr(s,"rcsa_safety_vel_xyz")
+        suggestible=p.tool!="6" and not (p.tool=="8" and s.drone_brush.kind=="ERASER") and (p.tool!="11" or p.fx_tab=="EXTRA") and not brush.ACTIVE and hasattr(s,"rcsa_safety_vel_xyz")
         if suggestible:
             layout.operator("formation_fix.suggest",text="Find Suggestion",icon="VIEWZOOM").apply_inputs=False
         if wm.formation_status:
@@ -1446,7 +1467,9 @@ class FORMATION_PT_main(bpy.types.Panel):
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
 classes=(selection.FORMATION_UL_palettes,selection.RampTool,jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
-from . import brush
+from . import brush, language
+
+language.prepare(FORMATION_Settings,brush.BrushSettings,classes)
 
 def register():
     bpy.types.WindowManager.formation_light=bpy.props.EnumProperty(items=[
@@ -1458,6 +1481,7 @@ def register():
     bpy.types.Scene.formation_kit=PointerProperty(type=FORMATION_Settings)
 
     brush.register()
+    language.register()
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         handlers.append(clear_preview)
 
@@ -1466,6 +1490,7 @@ def unregister():
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         if clear_preview in handlers:
             handlers.remove(clear_preview)
+    language.unregister()
     brush.unregister()
     del bpy.types.Scene.formation_kit
     for cls in reversed(classes):
