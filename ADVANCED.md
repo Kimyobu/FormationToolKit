@@ -1,6 +1,23 @@
-# Formation Toolkit 4.1.1
+# Formation Toolkit 4.2.8
 
-For an upgrade from 3.7.0, use Install from Disk with the 4.1.1 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.1.1. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+Back up the scene before updating. Use the Windows x64 add-on ZIP with Update from ZIP or Blender's Install from Disk. Enable RCSA EDU first.
+
+## 09 Model & Animation
+
+Select drones on a hold, choose the motion and frame range, then use Preview Motion before Bake Motion. Find Suggestion keeps the motion and movement axis. Apply Suggestion changes settings only.
+
+## 11 Light Effects
+
+Extra FX offers seven patterns. Aurora, Rainbow and Comet support Move Axis. Use a shared RCSA palette or copy it to Set Color before editing independently. Bake writes LED keys at both endpoints.
+
+## 10 LED & Groups
+
+* Set Start and End, then Analyze Formation. This checks the straight motion between endpoint poses for the full RCSA collection, including unlit drones. It ignores intermediate keys. Free rematch is a lower bound, not a solved assignment.
+* Split by drone number (A count, remaining B) or assign selected drones to A, B or C. Group tags persist on objects. Use Select and Selected Drones in the formation tools to design each group separately.
+* Pre-position groups. Generate Crossfade writes linear RCSA object color keys from source base color to black and target black to base color. It replaces endpoint colors and refuses interior LED keys. Check the adjacent animation too. No position keys are changed. LED effects baked later may replace these keys.
+
+
+For an upgrade from 3.7.0, use Install from Disk with the 4.2.8 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.2.8. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
 
 ## Smart 3D Fix Timeline
 

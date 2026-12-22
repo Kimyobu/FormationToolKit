@@ -1,8 +1,37 @@
 # Formation Toolkit
 
-**สาขา main · 4.1.1** · [ทดลอง Animation ในสาขาเบตา](https://github.com/Kimyobu/FormationToolKit/tree/beta-animation-tool)
+**Formation Toolkit 4.2.8** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 **ภาษาไทย** · [English](README.en.md)
+
+## ภาษาและการตั้งค่า
+
+เปิด **Language / ภาษา** ด้านบนแถบ Formation หรือไปที่ Preferences → Add-ons → RCSA Formation Toolkit เลือก **UI Lang** สำหรับเมนู และ **Doc Lang** สำหรับคำอธิบายเมื่อชี้เมาส์ได้แยกกัน (EN / TH) เปิด Tooltips ใน Blender เพื่ออ่านคำอธิบาย ปุ่มของ Blender และ RCSA ใช้ภาษาของเจ้าของเครื่องมือ ข้อความวิเคราะห์และรายงานยังเป็นอังกฤษ
+
+ค่าเริ่มต้นของฉากใหม่ใช้รัศมีโดรน 1.0 เปิด Repair Precision และ Use RCSA Palette และใช้แปรง Live ซึ่งสร้างโดรนทันทีที่วาด เลือก Hold ถ้าต้องการร่างก่อน ค่าที่บันทึกไว้แล้วในฉากเดิมยังมีผล
+
+ตัวเลือกจะเปลี่ยนตามโมดูลและรูปแบบงาน เช่น เมื่อระยะขั้นต่ำมากกว่า 0 ระบบปรับขนาดจากระยะนั้น หากต้องการกำหนดขนาดเองให้ตั้งระยะขั้นต่ำเป็น 0 แล้วตรวจระยะอีกครั้งก่อนใช้
+
+## 11 Light Effects
+
+ใน **Extra FX** เลือก **Aurora, Rainbow หรือ Comet** เพื่อใช้ **Move Axis** ตามแกนโลก X, Y หรือ Z ค่าเริ่มต้น X ใช้ตำแหน่งโดรนที่เฟรมเริ่มในการไล่ไฟและไม่เปลี่ยนเส้นทางบิน เช่น อักษรบนระนาบ XZ ให้เลือก Z เพื่อไล่ไฟแนวตั้ง กด Reverse เพื่อกลับทิศ ถ้าโดรนทุกลำมีค่า Y เท่ากัน การเลือก Y จะไม่เห็นการไล่ตามความลึก
+
+ใน Extra FX เปิด **Custom Gradient → Use RCSA Palette** แล้วเลือกแถวจากตัวอย่าง 7 สี การแก้สีจะเปลี่ยน Palette ของ RCSA ด้วย ถ้าต้องการแก้แยก กด **Copy to Set Color** แล้วปิด **Use RCSA Palette** ใช้ **Save as RCSA Palette** เพื่อบันทึกเป็นชุดใหม่
+
+**Flip** กลับทิศสี · **Pick** ลากดูดสีจากหน้าจอ · **Reset** คืนค่าไล่จากดำไปขาว
+
+เลือกโดรนก่อนใช้ **Set Color** และ **RCSA** ทั้งสองส่วนใช้เครื่องมือและค่าร่วมกับ RCSA EDU โดยตรง ส่วน **Extra FX** ใช้สีคู่เดียวกันและช่วง Start/End ร่วมกัน เลือก Selected, All หรือกลุ่ม A/B/C ได้ เปิด Custom Gradient เพื่อใช้ Color Ramp ร่วมกับ RCSA Set Color ทั้ง 7 เอฟเฟกต์ หากยังไม่มีให้กด Create Color Ramp เมื่อปิดตัวเลือกนี้ Rainbow จะใช้สเปกตรัมเดิม
+
+กด Check Lights ก่อน Bake Light Effects ระบบใช้ตำแหน่งเฟรมเริ่มเป็นต้นแบบแล้วเขียนคีย์สีรายเฟรม โดยแทนคีย์ที่ขอบช่วง หากต้องการแทนคีย์สีภายในช่วงด้วยให้เปิด Replace Interior Keys ควรสำรองงานก่อนใช้ ปุ่ม Bloom ทุกแท็บควบคุม RCSA ที่อาจสร้าง Compositor ใหม่
+
+## Find Suggestion
+กด **Find Suggestion** เพื่อดูค่าเดิมและค่าที่เสนอ จากนั้นกด **Apply Suggestion** เพื่อเติมในช่องตั้งค่าเท่านั้น ตรวจ Preview แล้วจึงกด Apply หรือ Bake เอง หากเปลี่ยนฉากหรือค่าระหว่างนั้นให้ค้นใหม่
+
+- **09 Model & Animation** คงเอฟเฟกต์ ช่วงเฟรม และ Move Axis เสมอ ปรับ Amplitude บนแกนเดิม ลดรอบเฉพาะกรณีมีไม่ถึง 8 เฟรมต่อรอบ
+- **01–05** รักษาต้นแบบและจำนวนโดรน ลองเปลี่ยนระยะห่าง ตรวจเฉพาะรูปปลายทาง
+- **07 Fix Timeline** ลองซ่อมทศนิยม จับคู่ใหม่ หรือปรับการหลบก่อนยืดเวลา ค่า Min frames เป็นจำนวนเฟรมขั้นต่ำ ตั้ง 0 เพื่อกลับเป็นอัตโนมัติ ปุ่ม Apply Suggested Timing เดิมเขียนคีย์จริง
+- **08 Drone Brush** แนะนำค่าเริ่มต้นสำหรับเส้นถัดไปเท่านั้น **10 LED & Groups** คงจุดเริ่มและหลบคีย์สีภายในช่วง ตรวจคีย์ปลายช่วงก่อนสร้างจริง
+
 
 Formation Toolkit เป็นส่วนเสริมของ Blender สำหรับออกแบบโชว์โดรนแปรอักษรร่วมกับ RCSA EDU คุณเลือกโดรนบางส่วนมาจัดเป็นรูปใหม่ได้ เช่น ให้โดรนกลุ่มหนึ่งเปลี่ยนจากแถวตรงเป็นวงกลม ขณะที่กลุ่มอื่นยังอยู่ที่เดิม จากนั้นใช้ **Fix Timeline** ตรวจช่วงเปลี่ยนรูป และเปิด **GroundView** เพื่อดูโชว์จากมุมผู้ชม
 
@@ -14,7 +43,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ## การติดตั้งบน Windows 64 บิต
 
-คู่มือนี้ใช้ **Blender 5.3** และ [Formation Toolkit v4.1.0](https://github.com/Kimyobu/FormationToolKit/releases/tag/v4.1.0) ในหน้า Releases ให้เลือกไฟล์ทั้งสองจาก **Assets** เก็บไว้เป็น ZIP โดยไม่ต้องแตกไฟล์ และข้ามไฟล์ Source code
+ใช้ **Blender 5.3** ติดตั้ง RCSA EDU ก่อน แล้วติดตั้ง Formation Toolkit 4.2.8 จากลิงก์ด้านล่าง เก็บไฟล์ทั้งสองเป็น ZIP
 
 ### 1. ติดตั้ง Blender
 
@@ -30,7 +59,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ### 3. ติดตั้ง Formation Toolkit
 
-1. ดาวน์โหลด [FormationToolkit_4.1.0_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/FormationToolkit_4.1.0_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
+1. ดาวน์โหลด [FormationToolkit_4.2.8_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
 2. กลับไปที่ **Edit → Preferences → Add-ons → เมนูลูกศรลง → Install from Disk…** เลือก ZIP ของ Toolkit แล้วกดยืนยัน
 3. ค้นหา **RCSA Formation Toolkit** แล้วตรวจว่าเปิดใช้งานอยู่ ปิด Preferences แล้วเปิดแถบด้านขวาของ **3D Viewport** หากเห็นแท็บ **Formation** ควบคู่กับ **RCSA Tool** ก็พร้อมเริ่มใช้งาน
 
@@ -47,5 +76,5 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ## อ่านต่อ
 
-- [คู่มือขั้นสูงและการอัปเดต (อังกฤษ)](ADVANCED.md) รวมวิธีใช้ Smart Timing ในซอร์สโค้ด 4.1.1
+- [คู่มือขั้นสูงและการอัปเดต (อังกฤษ)](ADVANCED.md) รวมวิธีใช้ Smart Timing และโมดูล 09–11
 - [ผลทดสอบประสิทธิภาพและวิธีทดสอบ](BENCHMARK.md) · [ซอร์สโค้ด GroundView](https://github.com/Kimyobu/GroundView)

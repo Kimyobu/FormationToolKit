@@ -1,8 +1,9 @@
 # Formation Toolkit
 
-**Main branch · 4.1.1** · [Explore Animation on the beta branch](https://github.com/Kimyobu/FormationToolKit/tree/beta-animation-tool)
+**Formation Toolkit 4.2.8** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 [ภาษาไทย](README.md) · **English**
+Use Language in the Formation panel for independent English or Thai labels and hover help. In new scenes the brush starts in Live mode. Shared palette edits also affect RCSA. Preview in Game opens GroundView Midnight.
 
 Formation Toolkit is a Blender add-on for designing drone shows with RCSA EDU. You can reshape part of a fleet, for example by turning a row of drones into a circle while leaving the rest in place. Use **Fix Timeline** to check the transition and **GroundView** to see the show from the audience’s perspective.
 
@@ -14,7 +15,7 @@ Formation Toolkit works with drones created by RCSA EDU. Install and enable both
 
 ## Installation on Windows x64
 
-This guide uses **Blender 5.3** and [Formation Toolkit v4.1.0](https://github.com/Kimyobu/FormationToolKit/releases/tag/v4.1.0). Both ZIP files are listed under **Assets** on the release page. Keep them zipped and skip the Source code archives.
+Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.8 using the links below. Keep both ZIP files intact.
 
 ### 1. Install Blender
 
@@ -30,7 +31,7 @@ This guide uses **Blender 5.3** and [Formation Toolkit v4.1.0](https://github.co
 
 ### 3. Install Formation Toolkit
 
-1. Download [FormationToolkit_4.1.0_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/FormationToolkit_4.1.0_Windows_x64.zip). GroundView is included.
+1. Download [FormationToolkit_4.2.8_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.8/FormationToolkit_4.2.8_Windows_x64.zip). GroundView is included.
 2. Return to **Edit → Preferences → Add-ons → upper-right dropdown → Install from Disk…**, select the Toolkit ZIP and confirm.
 3. Search for **RCSA Formation Toolkit** and make sure it is enabled. Close Preferences and open the **3D Viewport** sidebar. You should now see both **Formation** and **RCSA Tool**.
 
@@ -47,5 +48,5 @@ If tabs are missing, hover over the **3D Viewport** when pressing **N** and chec
 
 ## Further reading
 
-- [Advanced tools and upgrades](ADVANCED.md) covers Smart Timing in the 4.1.1 source tree.
+- [Advanced tools and upgrades](ADVANCED.md) covers Smart Timing and modules 09–11.
 - [Benchmarks and testing](BENCHMARK.md) · [GroundView source](https://github.com/Kimyobu/GroundView)

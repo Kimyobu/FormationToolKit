@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 1, 1),
+    "version": (4, 2, 8),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -27,7 +27,7 @@ def signature(scene, objects):
                 scene.formation_kit.fix_selected,scene.formation_kit.optimize_assignment,
                 scene.formation_kit.repair_precision,scene.formation_kit.avoidance,
                 scene.formation_kit.depth_axis,scene.formation_kit.depth_limit,
-                scene.formation_kit.smart_timing)
+                scene.formation_kit.smart_timing,scene.formation_kit.fix_duration)
     state = [settings, *(x.tobytes() for x in (box.mat,box.origin,box.lo,box.hi))]
     for obj in objects:
         state.append((obj.as_pointer(),tuple(obj.matrix_world.translation),obj.select_get(),tuple(obj.color)))
@@ -53,6 +53,7 @@ suggestion=None
 @bpy.app.handlers.persistent
 def clear_preview(*args):
     global suggestion
+    jobs.proposal=None
     suggestion=None
 
 
@@ -82,13 +83,13 @@ def preview_stamp(scene, objects, drones, fixed, start, end, light):
     }
 
 
-def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
+def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False,trial=None,probe=None):
     global suggestion
     previous=suggestion if use_suggestion else None
     suggestion=None
     yield "Reading animation",.02
     s=bpy.context.scene
-    settings=s.formation_kit
+    settings=trial or s.formation_kit
     selected=settings.fix_selected
     locked=settings.fix_keep_frames
     coll=s.rcsa_drones_collection
@@ -168,6 +169,9 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
                 return f"Frame {label}: {ds[i].name} / {ds[j].name} {d:.9f} m < {gap:g} m. "+("Enable Repair Precision." if d>=gap-1e-5 else "Adjust spacing.")
         if box.outside(points): return "Endpoint outside flight area. Keys unchanged."
     duration=end-start
+    span=duration if locked else (settings.fix_duration or duration)
+    if span<duration or max(s.frame_end,times[-1])+span-duration>1048574:
+        return "Requested duration outside range. Set 0 for Auto."
     optimize=settings.optimize_assignment and end==times[-1] and 1<len(ds)<=2500
     groups={}
     colors=[]
@@ -195,7 +199,7 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
     if use_suggestion:
         result=previous[1]
     else:
-        result=yield from jobs.solve(s,fixed,start,end,[duration],A,B,box,gap,fps,limit,True,
+        result=yield from jobs.solve(s,fixed,start,end,[span],A,B,box,gap,fps,limit,True,
                                      options,colors,not locked)
     if not result:
         return f"No valid path found for {start}-{end}. Keys unchanged."
@@ -225,6 +229,9 @@ def fix_steps(PREVIEW_ONLY,LIGHT_MODE,use_suggestion=False):
     report+=f" | {(frames[-1]-start)/fps:.2f} s | {mode} | Peak depth {abs(offset).max():.3f} m | Rematched {np.count_nonzero(np.any(B!=P[-1],axis=1))}"
     if settings.optimize_assignment and not optimize: report+=" | Kept assignment (not final or outside 2-2500)"
     report+=f" | Original {duration/fps:.2f} s | Max repair {max_shift*1000:.3f} mm"
+    if probe is not None:
+        probe.update(duration=frames[-1]-start,extended=bool(delta))
+        return report
     if PREVIEW_ONLY or (delta and settings.smart_timing and not use_suggestion):
         if delta: suggestion=(stamp,result)
         return (reason+" | Preview refreshed. Confirm again. | " if reason else "Preview ")+report
@@ -339,7 +346,7 @@ def engine1(p,preview,wm,drawing=None):
     return jobs.run_sync(formation(p,preview,wm,drawing))
 
 
-def formation(p,preview,wm,drawing=None):
+def formation(p,preview,wm,drawing=None,probe=None):
     if not preview:
         clear_preview()
     yield "Generating formation",.02
@@ -363,7 +370,7 @@ def formation(p,preview,wm,drawing=None):
         raw=p.source.as_string() if p.source and not TEXT.strip() else p.grid
         GRID=literal_eval(raw) if raw.strip().startswith("[") else raw.strip().replace("/",chr(10)).splitlines()
         PALETTE={"R":(1,0,0),"W":(1,1,1),"B":(0,.15,1),"G":(0,1,0),"Y":(1,.65,0),"#":COLOR,"1":COLOR}
-        if p.palette.strip(): PALETTE.update(literal_eval(p.palette))
+        if not p.selected_only and not TEXT.strip() and p.palette.strip(): PALETTE.update(literal_eval(p.palette))
     def show(lines):
         wm.formation_status=" | ".join(lines)
         print(wm.formation_status)
@@ -540,6 +547,20 @@ def formation(p,preview,wm,drawing=None):
             summary+=f" | Area adjusted ({outside} outside before)"
         if MIN_DISTANCE and nearest(p.astype(np.float32).astype(float))<MIN_DISTANCE:
             return stop("Rounded positions below spacing. Increase spacing or reduce coordinates.")
+        if probe is not None:
+            obstacles=untouched if selected_mode else preserved
+            test=p.astype(np.float32).astype(float)
+            other=np.array([tuple(o.matrix_world.translation) for o in obstacles])
+            closest=nearest(test)
+            if len(other):
+                for row in test:
+                    closest=min(closest,float(np.linalg.norm(other-row,axis=1).min()))
+            if closest<scene.rcsa_safety_prox_dist or box.outside(test):
+                return stop("Endpoint spacing or area fails")
+            if not selected_mode and KEYFRAME and scene.frame_current and old and len(old)!=n:
+                return stop("Keep target count across frames")
+            probe["valid"]=True
+            return show([summary,f"Endpoint min {closest:.6f} m"])
         if selected_mode:
             return (yield from selection.apply(scene, old, untouched, p, CHECK_ONLY, show))
         existing=[tuple(o.matrix_world.translation) for o in preserved]
@@ -701,6 +722,8 @@ def formation(p,preview,wm,drawing=None):
             for col, ch in enumerate(line):
                 if ch in ". 0":
                     continue
+                if p.selected_only:
+                    PALETTE.setdefault(ch,COLOR)
                 if ch not in PALETTE:
                     return stop(f"Add '{ch}' to PALETTE first")
                 x = (col - (w-1)/2) * SPACING
@@ -1112,17 +1135,45 @@ def choices(names,default):
 
 class FORMATION_Settings(bpy.types.PropertyGroup):
     margin: FloatProperty(default=0.35,min=0,description="ระยะเผื่อขอบกระบอกจากจุดกลางโดรนทุกด้าน")
-    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush"],1)],default="4")
+    anim_start: IntProperty(default=0,min=0,max=1048574)
+    anim_end: IntProperty(default=40,min=0,max=1048574)
+    motion_kind: choices(selection.MOTIONS,"SINE_WAVE")
+    motion_amp: FloatProperty(name="Amplitude (m)",default=1,min=.001)
+    motion_cycles: IntProperty(name="Cycles",default=1,min=1,max=100)
+    motion_axis: choices("X Y Z","Y")
+    motion_length: FloatProperty(name="Wavelength (m)",default=20,min=.1)
+    motion_seed: IntProperty(name="Noise Seed",default=42,min=0)
+    motion_flex: FloatProperty(name="Wing Flex",default=.6,min=0,max=3)
+    motion_limit: BoolProperty(name="Auto Limit Speed",default=True)
+    fx_tab: EnumProperty(items=[("COLOR","Set Color",""),("RCSA","RCSA",""),("EXTRA","Extra FX","")],default="EXTRA")
+    fx_axis: choices("X Y Z","X")
+    fx_palette: BoolProperty(name="Use RCSA Palette",default=True)
+    fx_gradient: BoolProperty(name="Custom Gradient",default=False,
+        description="Use the RCSA Set Color ramp for Extra FX without changing the Set Color mode")
+    fx_scope: choices("SELECTED ALL A B C","SELECTED")
+    fx_kind: choices(selection.LIGHTS,"AURORA")
+    fx_cycles: IntProperty(name="Cycles",default=1,min=1,max=100)
+    fx_bands: IntProperty(name="Bands",default=2,min=1,max=10)
+    fx_brightness: FloatProperty(name="Brightness",default=1,min=0,max=1,subtype="FACTOR")
+    fx_fade: IntProperty(name="Fade in/out (frames)",default=0,min=0)
+    fx_reverse: BoolProperty(name="Reverse")
+    fx_replace: BoolProperty(name="Replace Interior Keys")
+    fx_seed: IntProperty(name="Seed",default=42,min=0)
+    anim_count: IntProperty(default=120,min=1)
+    anim_from: choices("A B C","A")
+    anim_to: choices("A B C","B")
+    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups","Light Effects"],1)],default="4")
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
     optimize_assignment: BoolProperty(name="Optimize Assignment",default=True)
-    repair_precision: BoolProperty(name="Repair Precision",default=False)
+    repair_precision: BoolProperty(name="Repair Precision",default=True)
     avoidance: EnumProperty(items=[("AUTO","Auto 3D",""),("DEPTH","Prefer Depth",""),
                                   ("PLANE","Keep Plane",""),("ORIGINAL","Original","")],default="AUTO")
     depth_axis: choices("X Y Z","Y")
     depth_limit: FloatProperty(name="Max Depth (m)",default=4,min=0)
     smart_timing: BoolProperty(name="Smart Timing",default=True)
+    fix_duration: IntProperty(name="Min frames (0 = Auto)",default=0,min=0,max=1048574)
     fix_keep_frames: BoolProperty(name="Keep Original Frames", default=False,
         description="คงเฟรมต้นและปลาย เพิ่มจุดหลบเฉพาะภายในช่วง ไม่เลื่อนคีย์ถัดไปหรือคีย์ไฟ")
     selected_only: BoolProperty(name="Selected Drones", default=False,
@@ -1133,7 +1184,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     gap: FloatProperty(default=2,min=0,precision=3,description="ระยะคู่ใกล้สุด 0 เพื่อคงขนาดหรือพิกัด")
     center: FloatVectorProperty(size=3,default=(0,0,25),subtype='XYZ')
     color: FloatVectorProperty(size=3,default=(1,1,1),min=0,max=1,subtype='COLOR')
-    radius: FloatProperty(default=.35,min=.001)
+    radius: FloatProperty(default=1.0,min=.001)
     keyframe: BoolProperty(default=True)
     maximum: IntProperty(default=1000,min=0)
     plane: choices("XZ XY","XZ")
@@ -1192,6 +1243,21 @@ class FORMATION_OT_make(jobs.Job,bpy.types.Operator):
             self.report({'WARNING'},wm.formation_status[:180])
         return {'FINISHED'}
 
+def uses_plane(p):
+    if p.tool=="4":
+        return p.shape in {"CIRCLE","TRIANGLE","SQUARE","STAR","POLYGON","HEART","SPIRAL"}
+    if p.tool=="2":
+        # Avoid parsing large inputs on every redraw. Mixed paths need a plane too.
+        if p.source and len(p.source.lines)>100: return True
+        raw=p.source.as_string() if p.source else p.paths
+        if len(raw)>8192: return True
+        try:
+            return any(len(point)==2 for path in literal_eval(raw) for point in path)
+        except (TypeError,ValueError,SyntaxError,RecursionError):
+            return True
+    return p.tool in {"1","3"}
+
+
 def draw_tools(layout,p,context):
     t=p.tool
     prop=lambda key,title:layout.prop(p,key,text=title)
@@ -1218,16 +1284,16 @@ def draw_tools(layout,p,context):
         if t=="1":
             prop("text","Text")
             if not p.text.strip():
-                prop("grid","Grid")
+                if not p.source: prop("grid","Grid")
                 layout.label(text="/ = next row   . = empty")
                 prop("source","Grid text")
-                prop("palette","Palette")
-            prop("spacing","Spacing")
+                if not selected: prop("palette","Palette")
+            if not p.gap: prop("spacing","Spacing")
         elif t=="2":
-            prop("paths","Paths")
+            if not p.source: prop("paths","Paths")
             prop("source","Paths text")
             prop("points","Points only")
-            prop("unit","Unit")
+            if not p.gap: prop("unit","Unit")
         elif t=="3":
             prop("file","File")
             if not p.file: layout.label(text="Select an Image Empty")
@@ -1247,10 +1313,13 @@ def draw_tools(layout,p,context):
             if p.as_is and selected and p.selection_center:
                 layout.label(text="Model shifts to selected center",icon="INFO")
             elif p.as_is and p.gap: layout.label(text="Set distance 0 for exact XYZ",icon='INFO')
-        if not selected and not p.target and t!="1": prop("count","Sample count")
-        if t!="5": prop("plane","2D plane")
+        fixed_count=(t=="1" or (t=="2" and p.points) or (t=="3" and p.image_mode=="DOTS")
+                     or (t=="5" and p.model_mode=="VERTS"))
+        if not selected and not p.target and not fixed_count: prop("count","Sample count")
+        if uses_plane(p):
+            prop("plane","2D plane")
         if not (t=="5" and p.as_is):
-            if t in {"3","4","5"}: prop("size","Size")
+            if not p.gap and t in {"3","4","5"}: prop("size","Size")
             if not selected or not p.selection_center: prop("center","Offset" if t=="2" else "Center")
         if p.gap: layout.label(text="Distance overrides size",icon="INFO")
         if not selected:
@@ -1304,12 +1373,12 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.1.1"
+    bl_label="Formation Toolkit  4.2.8"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
     def draw(self,context):
-        layout=self.layout
+        layout=language.panel(self.layout,context)
         if jobs.active:
             jobs.panel(layout)
             return
@@ -1320,15 +1389,26 @@ class FORMATION_PT_main(bpy.types.Panel):
         preview = layout.row()
         preview.enabled = not brush.ACTIVE and not context.screen.is_animation_playing
         preview.operator("formation_fix.preview_game", icon="PLAY")
+        bloom=layout.row()
+        bloom.enabled=hasattr(s,"rcsa_bloom_enable") and not brush.ACTIVE
+        enabled=getattr(s,"rcsa_bloom_enable",False)
+        bloom.operator("formation_fix.bloom",text="Bloom",icon="CHECKBOX_HLT" if enabled else "CHECKBOX_DEHLT",depress=enabled)
         layout.prop(p,"tool",text="")
         head=layout.column()
         head.enabled=not brush.ACTIVE
-        head.prop(p,"margin",text="Area margin (m)")
-        if hasattr(s,"rcsa_safety_boundary_object"):
+        if p.tool!="11" and not (p.tool=="8" and (s.drone_brush.kind=="ERASER" or not s.drone_brush.lock)): head.prop(p,"margin",text="Area margin (m)")
+        if p.tool!="11" and hasattr(s,"rcsa_safety_boundary_object"):
             bound=s.rcsa_safety_boundary_object or bpy.data.objects.get("Area_Flight")
             layout.label(text=bound.name if bound else f"±{s.rcsa_safety_area_x:g} / ±{s.rcsa_safety_area_y:g} / Z {s.rcsa_safety_alt_min:g}–{2*s.rcsa_safety_alt_max:g} m")
 
-        if p.tool=="8":
+        if p.tool=="11":
+            if hasattr(s,"rcsa_light_mode"): selection.light_panel(layout,context)
+            else: layout.label(text="Enable RCSA EDU")
+        elif p.tool=="9":
+            selection.motion_panel(layout,context)
+        elif p.tool=="10":
+            selection.animation_panel(layout,context)
+        elif p.tool=="8":
             brush.panel(layout,context)
         elif p.tool!="7":
             layout.label(text=f"Frame {s.frame_current}    |    {len(c.all_objects) if c else 0} objects")
@@ -1346,7 +1426,7 @@ class FORMATION_PT_main(bpy.types.Panel):
                 layout.label(text="Moving neighbors sampled at ¼ frame")
             layout.prop(p,"repair_precision")
             layout.prop(p,"optimize_assignment")
-            layout.label(text="Rematch final pose only, same colors")
+            if p.optimize_assignment: layout.label(text="Rematch final pose only, same colors")
             layout.prop(p,"avoidance",text="Avoidance")
             if p.avoidance!="ORIGINAL":
                 layout.prop(p,"depth_axis",text="Depth Axis")
@@ -1355,6 +1435,7 @@ class FORMATION_PT_main(bpy.types.Panel):
             if p.fix_keep_frames:
                 layout.label(text="Keep timing and light keys")
             else:
+                layout.prop(p,"fix_duration")
                 layout.prop(p,"smart_timing")
                 layout.label(text="Confirm time change" if p.smart_timing else "May shift later keys",icon="INFO")
                 layout.prop(wm,"formation_light",text="Bake Light")
@@ -1370,17 +1451,25 @@ class FORMATION_PT_main(bpy.types.Panel):
                 op=row.operator("formation_fix.run",text=f"Apply Suggested Timing ({suggestion[1][0][0]} - {suggestion[1][0][-1]})")
                 op.preview=False
                 op.suggested=True
+        suggestible=p.tool!="6" and not (p.tool=="8" and s.drone_brush.kind=="ERASER") and (p.tool!="11" or p.fx_tab=="EXTRA") and not brush.ACTIVE and hasattr(s,"rcsa_safety_vel_xyz")
+        if suggestible:
+            layout.operator("formation_fix.suggest",text="Find Suggestion",icon="VIEWZOOM").apply_inputs=False
         if wm.formation_status:
             box=layout.box()
             import textwrap
             for part in wm.formation_status.split(" | "):
                 for line in textwrap.wrap(part,width=30):
                     box.label(text=line)
+        if suggestible and jobs.proposal and jobs.proposal[2]==wm.formation_status and jobs.proposal[0][0]==s.session_uid and jobs.proposal[3]==p.tool:
+            layout.operator("formation_fix.suggest",text="Apply Suggestion",icon="CHECKMARK").apply_inputs=True
+            layout.label(text="Settings only. No keyframes.")
         layout.separator()
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
-classes=(jobs.CancelJob,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
-from . import brush
+classes=(selection.FORMATION_UL_palettes,selection.RampTool,jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
+from . import brush, language
+
+language.prepare(FORMATION_Settings,brush.BrushSettings,classes)
 
 def register():
     bpy.types.WindowManager.formation_light=bpy.props.EnumProperty(items=[
@@ -1392,6 +1481,7 @@ def register():
     bpy.types.Scene.formation_kit=PointerProperty(type=FORMATION_Settings)
 
     brush.register()
+    language.register()
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         handlers.append(clear_preview)
 
@@ -1400,6 +1490,7 @@ def unregister():
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         if clear_preview in handlers:
             handlers.remove(clear_preview)
+    language.unregister()
     brush.unregister()
     del bpy.types.Scene.formation_kit
     for cls in reversed(classes):

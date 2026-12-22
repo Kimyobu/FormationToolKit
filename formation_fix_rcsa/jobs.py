@@ -56,7 +56,7 @@ class Job:
         finally:
             active = None
             context.window_manager.event_timer_remove(self.timer)
-            if self.scene == context.scene and (self.bl_idname == "formation_fix.run" or not success or self.scene.formation_kit.keyframe):
+            if not isinstance(self,Suggest) and self.scene == context.scene and (self.bl_idname == "formation_fix.run" or not success or self.scene.formation_kit.keyframe):
                 self.scene.frame_set(self.frame[0],subframe=self.frame[1])
             context.window_manager.formation_status = message
             for area in context.screen.areas:
@@ -239,3 +239,229 @@ class Transaction:
         orphaned = [action for action in unused if not action.users]
         if orphaned:
             bpy.data.batch_remove(ids=orphaned)
+
+
+# A proposal is a settings-only patch. Never retain Blender object references.
+proposal=None
+
+
+class Trial:
+    def __init__(self, settings, changes):
+        self.settings=settings
+        self.changes=changes
+
+    def __getattr__(self,name):
+        return self.changes[name] if name in self.changes else getattr(self.settings,name)
+
+
+def fingerprint(scene):
+    from . import signature,selection
+    p=scene.formation_kit
+    def freeze(group):
+        return tuple((key,repr(tuple(value) if getattr(group.bl_rna.properties[key],"is_array",False) else value))
+                     for key in group.bl_rna.properties.keys() if key!="rna_type"
+                     for value in [getattr(group,key)])
+    objects=selection.members(scene)
+    active_obj=bpy.context.view_layer.objects.active
+    return (scene.session_uid,scene.frame_current,scene.frame_subframe,freeze(p),
+            freeze(scene.drone_brush) if p.tool=="8" else None,
+            (scene.rcsa_light_start_frame,scene.rcsa_light_end_frame,tuple(scene.rcsa_color_1),tuple(scene.rcsa_color_2),selection.gradient_signature(scene) if p.fx_gradient else None) if p.tool=="11" else None,
+            p.source.as_string() if p.source else None,
+            active_obj.session_uid if active_obj else None,
+            bpy.context.window_manager.formation_light,signature(scene,objects),
+            tuple((o.session_uid,o.get(selection.GROUP)) for o in objects))
+
+
+def motion_options(scene,objects,p):
+    from . import selection
+    changes={}
+    span=p.anim_end-p.anim_start
+    if span<8: return {}, "Need at least 8 frames. Start and End kept."
+    if span<8*p.motion_cycles:
+        changes["motion_cycles"]=span//8
+    # Test the exact amplitude that will be entered, without hidden scaling.
+    def test(amp):
+        info={}
+        trial=Trial(p,dict(changes,motion_amp=amp,motion_limit=False))
+        report=yield from selection.motion(scene,objects,trial,True,info)
+        return report,info
+    report,info=yield from test(p.motion_amp)
+    if report.startswith("Preview"): return changes,report
+    if "raw" not in info: return {},report
+    cap=min(p.motion_amp,scene.rcsa_safety_vel_xyz*.994*p.motion_amp/info["raw"])
+    lo,hi=0.,cap
+    best=None
+    for attempt in range(10):
+        amp=float(np.float32(hi if not attempt else (lo+hi)/2))
+        if amp<.001: break
+        check,_=yield from test(amp)
+        if check.startswith("Preview"):
+            best=check
+            lo=amp
+            if not attempt: break
+        else:
+            hi=amp
+    if best:
+        changes["motion_amp"]=lo
+        warning="Small motion. Check visibility. | " if lo<cap*.25 else ""
+        return changes,warning+best
+    return {},"No usable amplitude on the selected axis. Check initial spacing or neighbors. | "+report
+
+
+def pose_options(scene,p):
+    from . import formation
+    from types import SimpleNamespace
+    minimum=float(np.float32(scene.rcsa_safety_prox_dist+.001))
+    result=""
+    for gap in dict.fromkeys([p.gap,minimum]+[float(np.float32(minimum*f)) for f in (1.05,1.1,1.25,1.5,2)]):
+        info={}
+        out=SimpleNamespace(formation_status="")
+        changes={}
+        if gap!=p.gap: changes["gap"]=gap
+        yield from formation(Trial(p,changes),True,out,probe=info)
+        result=out.formation_status
+        if info.get("valid") and (not gap or gap>=scene.rcsa_safety_prox_dist):
+            return changes,"Pose only. Keep source and count. | "+result
+        if "Fixed source" in result or "MAX_NEW" in result: break
+    return {},"No tested spacing fits. Check source, area and other groups. | "+result
+
+
+def fix_options(scene,p):
+    from . import fix_steps
+    light=bpy.context.window_manager.formation_light
+    changes={}
+    for _ in range(6):
+        trial=Trial(p,changes)
+        probe={}
+        try:
+            report=yield from fix_steps(True,light,trial=trial,probe=probe)
+        except ValueError as exc:
+            report=str(exc)
+        if "duration" in probe:
+            if probe["extended"]:
+                changes.update(fix_keep_frames=False,smart_timing=True,fix_duration=probe["duration"])
+            return changes,report
+        if "Enable Repair Precision" in report and not trial.repair_precision:
+            changes["repair_precision"]=True
+        elif "Speed requires" in report or "No valid path" in report:
+            if not trial.optimize_assignment:
+                changes["optimize_assignment"]=True
+            elif trial.avoidance!="AUTO":
+                changes["avoidance"]="AUTO"
+            elif trial.fix_keep_frames:
+                changes["fix_keep_frames"]=False
+            elif trial.fix_duration:
+                changes["fix_duration"]=0
+            else: break
+        elif "Requested duration" in report and trial.fix_duration:
+            changes["fix_duration"]=0
+        else: break
+    return {},report
+
+
+def light_options(scene,objects,p):
+    from .selection import GROUP,fade
+    groups=[g for g in "ABC" if any(o.get(GROUP)==g for o in objects)]
+    if len(groups)<2:
+        if len(objects)<2: return {},"Need at least two drones"
+        count=min(len(objects)-1,max(1,p.anim_count))
+        return ({"anim_count":count} if count!=p.anim_count else {}),"Split or assign two groups first"
+    source=p.anim_from if p.anim_from in groups else groups[0]
+    rest=[g for g in groups if g!=source]
+    target=p.anim_to if p.anim_to in rest else rest[0]
+    changes=dict(anim_from=source,anim_to=target)
+    start=p.anim_start
+    end=p.anim_end if p.anim_end>start else start+max(1,round(scene.render.fps/scene.render.fps_base))
+    from .timeline import curves
+    interior=[k.co.x for o in objects if o.get(GROUP) in (source,target)
+              for f in curves(o) if f.data_path=="color" for k in f.keyframe_points
+              if start<k.co.x<end]
+    if interior: end=int(np.ceil(min(interior)))-1
+    if not start<end<=1048574: return {},"No free LED interval from Start"
+    changes["anim_end"]=end
+    yield from fade(scene,objects,start,end,source,target,check_only=True)
+    return changes,"LED only. Keep Start and protect interior keys. Endpoints will be replaced on Generate."
+
+
+def field(scene,key):
+    if key.startswith("brush_"): return scene.drone_brush,key[6:]
+    return scene.formation_kit,key
+
+
+def find_settings(scene):
+    global proposal
+    from . import selection
+    proposal=None
+    p=scene.formation_kit
+    stamp=fingerprint(scene)
+    ds=selection.members(scene)
+    yield "Testing settings",.01
+    if p.tool=="9":
+        patch,detail=yield from motion_options(scene,ds,p)
+    elif p.tool=="7":
+        patch,detail=yield from fix_options(scene,p)
+    elif p.tool=="11":
+        detail=yield from selection.light_bake(scene,p,True)
+        n=scene.rcsa_light_end_frame-scene.rcsa_light_start_frame
+        patch={"fx_cycles":min(p.fx_cycles,max(1,n//8)),"fx_fade":min(p.fx_fade,n//2)}
+        if not p.fx_gradient and p.fx_kind!="RAINBOW" and tuple(scene.rcsa_color_1[:3])==tuple(scene.rcsa_color_2[:3]):
+            detail+=" | Choose distinct colors for visible contrast"
+    elif p.tool=="10":
+        patch,detail=yield from light_options(scene,ds,p)
+    elif p.tool=="8":
+        b=scene.drone_brush
+        patch={"brush_avoid":True,"brush_lock":True,"gap":max(p.gap,float(np.float32(scene.rcsa_safety_prox_dist+.001)))}
+        detail="Brush defaults only. Check the actual stroke separately."
+    else:
+        patch,detail=yield from pose_options(scene,p)
+    if stamp!=fingerprint(scene): return "Scene changed. Find again."
+    changes={}
+    lines=[]
+    names={"gap":"Min distance (m)","anim_count":"A count","anim_from":"From","anim_to":"To",
+           "anim_end":"End","brush_lock":"Flight Area Lock","brush_avoid":"Prevent overlap",
+           "motion_axis":"Move Axis"}
+    for name,new in patch.items():
+        group,key=field(scene,name)
+        old=getattr(group,key)
+        if old==new: continue
+        changes[name]=new
+        fmt=lambda v: f"{v:.7g}" if isinstance(v,float) else str(v)
+        lines.append(f"{names.get(name,group.bl_rna.properties[key].name or key)}: {fmt(old)} -> {fmt(new)}")
+    if not changes: return "No input changes suggested | "+detail
+    message="Suggestion | "+" | ".join(lines)+" | "+detail
+    proposal=(stamp,changes,message,p.tool)
+    return message
+
+
+class Suggest(Job,bpy.types.Operator):
+    bl_idname="formation_fix.suggest"
+    bl_label="Find Suggestion"
+    apply_inputs: bpy.props.BoolProperty(default=False,options={'SKIP_SAVE'})
+
+    def execute(self,context):
+        global proposal
+        scene=context.scene
+        wm=context.window_manager
+        if active or context.mode!="OBJECT": return {'CANCELLED'}
+        try:
+            if self.apply_inputs:
+                if not proposal or proposal[0]!=fingerprint(scene) or wm.formation_status!=proposal[2]:
+                    proposal=None
+                    wm.formation_status="Inputs or scene changed. Find again."
+                    return {'CANCELLED'}
+                for name,value in proposal[1].items():
+                    group,key=field(scene,name)
+                    setattr(group,key,value)
+                from . import clear_preview
+                clear_preview()
+                proposal=None
+                wm.formation_status="Inputs updated only. Preview before applying."
+            elif bpy.app.background:
+                wm.formation_status=run_sync(find_settings(scene))
+            else:
+                return self.begin(context,find_settings(scene))
+        except Exception as exc:
+            proposal=None
+            wm.formation_status="No suggestion | "+str(exc)
+            return {'CANCELLED'}
+        return {'FINISHED'}
