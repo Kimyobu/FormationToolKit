@@ -1,8 +1,14 @@
 # Formation Toolkit
 
-**สาขาเบตา · 4.2 Beta 4** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+**สาขาเบตา · 4.2 Beta 5** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
 
 **ภาษาไทย** · [English](README.en.md)
+
+## 11 Light Effects
+
+เลือกโดรนก่อนใช้ **Set Color** และ **RCSA** ทั้งสองส่วนใช้เครื่องมือและค่าร่วมกับ RCSA EDU โดยตรง ส่วน **Extra FX** ใช้สีคู่เดียวกันและช่วง Start/End ร่วมกัน เลือก Selected, All หรือกลุ่ม A/B/C ได้ Rainbow ใช้สเปกตรัมของตัวเอง
+
+กด Check Lights ก่อน Bake Light Effects ระบบใช้ตำแหน่งเฟรมเริ่มเป็นต้นแบบแล้วเขียนคีย์สีรายเฟรม โดยแทนคีย์ที่ขอบช่วง หากต้องการแทนคีย์สีภายในช่วงด้วยให้เปิด Replace Interior Keys ควรสำรองงานก่อนใช้ ปุ่ม Bloom ทุกแท็บควบคุม RCSA ที่อาจสร้าง Compositor ใหม่
 
 ## Find Suggestion
 กด **Find Suggestion** เพื่อดูค่าเดิมและค่าที่เสนอ จากนั้นกด **Apply Suggestion** เพื่อเติมในช่องตั้งค่าเท่านั้น ตรวจ Preview แล้วจึงกด Apply หรือ Bake เอง หากเปลี่ยนฉากหรือค่าระหว่างนั้นให้ค้นใหม่

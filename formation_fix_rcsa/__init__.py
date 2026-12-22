@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 3),
+    "version": (4, 2, 4),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -1143,10 +1143,20 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     motion_seed: IntProperty(name="Noise Seed",default=42,min=0)
     motion_flex: FloatProperty(name="Wing Flex",default=.6,min=0,max=3)
     motion_limit: BoolProperty(name="Auto Limit Speed",default=True)
+    fx_tab: EnumProperty(items=[("COLOR","Set Color",""),("RCSA","RCSA",""),("EXTRA","Extra FX","")],default="EXTRA")
+    fx_scope: choices("SELECTED ALL A B C","SELECTED")
+    fx_kind: choices(selection.LIGHTS,"AURORA")
+    fx_cycles: IntProperty(name="Cycles",default=1,min=1,max=100)
+    fx_bands: IntProperty(name="Bands",default=2,min=1,max=10)
+    fx_brightness: FloatProperty(name="Brightness",default=1,min=0,max=1,subtype="FACTOR")
+    fx_fade: IntProperty(name="Fade in/out (frames)",default=0,min=0)
+    fx_reverse: BoolProperty(name="Reverse")
+    fx_replace: BoolProperty(name="Replace Interior Keys")
+    fx_seed: IntProperty(name="Seed",default=42,min=0)
     anim_count: IntProperty(default=120,min=1)
     anim_from: choices("A B C","A")
     anim_to: choices("A B C","B")
-    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups"],1)],default="4")
+    tool: EnumProperty(items=[(str(i),f"{i:02}   {name}","") for i,name in enumerate(["Grid & Text","Lines / XYZ","Image","Shapes","Model","Check","Fix Timeline","Drone Brush","Model & Animation","LED & Groups","Light Effects"],1)],default="4")
     target: IntProperty(default=300,min=0)
     fix_selected: BoolProperty(name="Selected Drones Only", default=False,
         description="แก้เฉพาะโดรนที่เลือก ใช้ลำอื่นใน Target Folder เป็นสิ่งกีดขวาง")
@@ -1339,7 +1349,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2 Beta 4"
+    bl_label="Formation Toolkit  4.2 Beta 5"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1355,6 +1365,10 @@ class FORMATION_PT_main(bpy.types.Panel):
         preview = layout.row()
         preview.enabled = not brush.ACTIVE and not context.screen.is_animation_playing
         preview.operator("formation_fix.preview_game", icon="PLAY")
+        bloom=layout.row()
+        bloom.enabled=hasattr(s,"rcsa_bloom_enable") and not brush.ACTIVE
+        enabled=getattr(s,"rcsa_bloom_enable",False)
+        bloom.operator("formation_fix.bloom",text="Bloom",icon="CHECKBOX_HLT" if enabled else "CHECKBOX_DEHLT",depress=enabled)
         layout.prop(p,"tool",text="")
         head=layout.column()
         head.enabled=not brush.ACTIVE
@@ -1363,7 +1377,10 @@ class FORMATION_PT_main(bpy.types.Panel):
             bound=s.rcsa_safety_boundary_object or bpy.data.objects.get("Area_Flight")
             layout.label(text=bound.name if bound else f"±{s.rcsa_safety_area_x:g} / ±{s.rcsa_safety_area_y:g} / Z {s.rcsa_safety_alt_min:g}–{2*s.rcsa_safety_alt_max:g} m")
 
-        if p.tool=="9":
+        if p.tool=="11":
+            if hasattr(s,"rcsa_light_mode"): selection.light_panel(layout,context)
+            else: layout.label(text="Enable RCSA EDU")
+        elif p.tool=="9":
             selection.motion_panel(layout,context)
         elif p.tool=="10":
             selection.animation_panel(layout,context)
@@ -1410,7 +1427,7 @@ class FORMATION_PT_main(bpy.types.Panel):
                 op=row.operator("formation_fix.run",text=f"Apply Suggested Timing ({suggestion[1][0][0]} - {suggestion[1][0][-1]})")
                 op.preview=False
                 op.suggested=True
-        suggestible=p.tool!="6" and not brush.ACTIVE and hasattr(s,"rcsa_safety_vel_xyz")
+        suggestible=p.tool!="6" and (p.tool!="11" or p.fx_tab=="EXTRA") and not brush.ACTIVE and hasattr(s,"rcsa_safety_vel_xyz")
         if suggestible:
             layout.operator("formation_fix.suggest",text="Find Suggestion",icon="VIEWZOOM").apply_inputs=False
         if wm.formation_status:
@@ -1425,7 +1442,7 @@ class FORMATION_PT_main(bpy.types.Panel):
         layout.separator()
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
-classes=(jobs.CancelJob,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
+classes=(jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
 from . import brush
 
 def register():

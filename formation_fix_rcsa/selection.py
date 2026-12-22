@@ -232,6 +232,8 @@ class AnimationTool(jobs.Job,bpy.types.Operator):
     group: bpy.props.StringProperty()
 
     def invoke(self,context,event):
+        if self.action=="BAKE_FX":
+            return context.window_manager.invoke_confirm(self,event,message="Write LED keys inside the chosen range?")
         if self.action in {"FADE","SPLIT"}:
             message="Replace LED keys at both endpoints?" if self.action=="FADE" else "Replace all group tags?"
             return context.window_manager.invoke_confirm(self,event,message=message)
@@ -245,7 +247,11 @@ class AnimationTool(jobs.Job,bpy.types.Operator):
         try:
             if jobs.active or context.mode!="OBJECT" or not ds:
                 raise ValueError("Wait for jobs, use Object Mode and choose RCSA drones")
-            if self.action in {"PREVIEW_MOTION","BAKE_MOTION"}:
+            if self.action in {"CHECK_FX","BAKE_FX"}:
+                steps=light_bake(s,p,self.action=="CHECK_FX")
+                if not bpy.app.background: return self.begin(context,steps)
+                wm.formation_status=jobs.run_sync(steps)
+            elif self.action in {"PREVIEW_MOTION","BAKE_MOTION"}:
                 steps=motion(s,ds,p,self.action=="PREVIEW_MOTION")
                 if not bpy.app.background: return self.begin(context,steps)
                 wm.formation_status=jobs.run_sync(steps)
@@ -473,3 +479,177 @@ def motion_panel(layout,context):
     layout.label(text="Returns to initial pose. LED unchanged.")
     for action,label in (("PREVIEW_MOTION","Preview Motion"),("BAKE_MOTION","Bake Motion")):
         layout.operator("formation_fix.animation_tool",text=label).action=action
+
+
+# Shared RCSA light controls and extra procedural effects.
+LIGHTS="AURORA RADAR HEARTBEAT COMET RIPPLE TWINKLE RAINBOW"
+
+
+def light_targets(scene,p):
+    ds=members(scene)
+    if p.fx_scope=="SELECTED":
+        ds=partition(bpy.context,ds)[0]
+    elif p.fx_scope!="ALL":
+        ds=[o for o in ds if o.get(GROUP)==p.fx_scope]
+    if not ds: raise ValueError("No drones in this scope")
+    return ds
+
+
+def light_values(points,p,frames,colors):
+    """Use the start pose for a pattern that travels with each drone."""
+    q=points-points.mean(0)
+    x,y,z=q.T
+    scale=max(float(np.ptp(q,axis=0).max()),.001)
+    x,y,z=x/scale,y/scale,z/scale
+    if np.ptp(z)<1e-6: z=y
+    r=np.hypot(x,z)
+    angle=np.arctan2(z,x)/(2*np.pi)
+    t=np.linspace(0,p.fx_cycles,frames)[:,None]
+    if p.fx_reverse: t=-t
+    kind=p.fx_kind
+    tau=2*np.pi
+    if kind=="RAINBOW":
+        h=t+x*p.fx_bands
+        rgb=.5+.5*np.cos(tau*(h[:,:,None]+np.array([0,-1/3,1/3])))
+    else:
+        if kind=="TWINKLE":
+            rng=np.random.default_rng(p.fx_seed)
+            w=(.5+.5*np.cos(tau*(t*rng.integers(1,4,len(x))+rng.random(len(x)))))**5
+        elif kind=="HEARTBEAT":
+            u=t%1
+            w=np.exp(-((u-.2)/.065)**2)+.6*np.exp(-((u-.42)/.09)**2)
+            w=np.broadcast_to(w,(frames,len(x)))
+        elif kind=="RADAR":
+            w=np.exp(-((t-angle*p.fx_bands)%1)*6)
+        elif kind=="COMET":
+            w=np.exp(-((t-(x+.5)*.8)%1)*9)
+        elif kind=="RIPPLE":
+            w=(.5+.5*np.cos(tau*(r*p.fx_bands-t)))**3
+        else:
+            w=.5+.5*np.sin(tau*(x*p.fx_bands-t+.18*np.sin(tau*(z+t))))
+        w=np.clip(w,0,1)[:,:,None]
+        rgb=colors[0]+w*(colors[1]-colors[0])
+    fade=min(p.fx_fade,(frames-1)//2)
+    if fade:
+        u=np.arange(frames)
+        rgb*=np.minimum(1,np.minimum(u,frames-1-u)/fade)[:,None,None]
+    return np.clip(rgb*p.fx_brightness,0,1).astype(np.float32)
+
+
+def light_bake(scene,p,check):
+    from . import clear_preview
+    from RCSA_UI_Design_V1 import rcsa_set_object_color_keyframe
+    ds=light_targets(scene,p)
+    start,end=scene.rcsa_light_start_frame,scene.rcsa_light_end_frame
+    n=end-start+1
+    if n<2: raise ValueError("End must follow Start")
+    if n*len(ds)>1000000: raise ValueError("Shorten the clip or split groups (1M samples max)")
+    original=scene.frame_current,scene.frame_subframe
+    colors=np.array([scene.rcsa_color_1[:3],scene.rcsa_color_2[:3]])
+    for obj in ds:
+        ad=obj.animation_data
+        if obj.library or obj.type!="MESH" or len(obj.users_scene)!=1 or (ad and
+                (ad.drivers or ad.nla_tracks or (ad.action and ad.action.library))):
+            raise ValueError("Need simple editable RCSA drones: "+obj.name)
+        for fc in timeline.curves(obj):
+            if fc.data_path!="color": continue
+            if fc.lock or fc.mute or fc.modifiers or fc.sampled_points or (fc.group and fc.group.lock):
+                raise ValueError("Check LED channels: "+obj.name)
+            if not p.fx_replace and any(start<k.co.x<end for k in fc.keyframe_points):
+                raise ValueError("Existing LED keys inside range. Enable Replace Interior Keys to overwrite.")
+    try:
+        scene.frame_set(start)
+        points=np.array([tuple(o.matrix_world.translation) for o in ds])
+    finally:
+        scene.frame_set(original[0],subframe=original[1])
+    values=light_values(points,p,n,colors)
+    if not np.isfinite(values).all(): raise ValueError("Invalid color or position")
+    report=f"{p.fx_kind} / {len(ds)} drones / {start}-{end} | {n*len(ds)} LED samples / {(n-1)*scene.render.fps_base/scene.render.fps:.2f} s"
+    if check: return "Ready | "+report
+    clear_preview()
+    try:
+        with jobs.Transaction() as tx:
+            for i,obj in enumerate(ds):
+                tx.edit(obj)
+                rcsa_set_object_color_keyframe(obj,(*values[0,i],1.),start,update_base=False)
+                tracks=[f for f in timeline.curves(obj) if f.data_path=="color"]
+                if sorted(f.array_index for f in tracks)!=list(range(4)):
+                    raise ValueError("Missing LED channels on "+obj.name)
+                for fc in tracks:
+                    keys=fc.keyframe_points
+                    if p.fx_replace:
+                        for j in reversed(range(len(keys))):
+                            if start<keys[j].co.x<end: keys.remove(keys[j],fast=True)
+                    channel=values[:,i,fc.array_index] if fc.array_index<3 else np.ones(n)
+                    for k,v in enumerate(channel):
+                        key=keys.insert(start+k,float(v),options={'FAST'})
+                        if k<n-1: key.interpolation="LINEAR"
+                    fc.update()
+                    if any(abs(fc.evaluate(start+k)-v)>1e-5 for k,v in enumerate(channel)):
+                        raise ValueError("LED verification failed on "+obj.name)
+                if i%4==0: yield f"LED {i+1}/{len(ds)}",(i+1)/len(ds)
+            tx.committed=True
+    finally:
+        scene.frame_set(original[0],subframe=original[1])
+    return "Baked | "+report
+
+
+class Bloom(bpy.types.Operator):
+    bl_idname="formation_fix.bloom"
+    bl_label="RCSA Bloom"
+    bl_description="Toggle RCSA Bloom. Enabling can rebuild compositor nodes"
+
+    def invoke(self,context,event):
+        scene=context.scene
+        tree=getattr(scene,"compositing_node_group",None) or getattr(scene,"node_tree",None)
+        if not scene.rcsa_bloom_enable and tree and tree.nodes:
+            return context.window_manager.invoke_confirm(self,event,title="Enable RCSA Bloom?",
+                message="RCSA rebuilds the compositor and replaces existing nodes.")
+        return self.execute(context)
+
+    def execute(self,context):
+        return bpy.ops.rcsa.toggle_bloom()
+
+
+def light_panel(layout,context):
+    from types import SimpleNamespace
+    import RCSA_UI_Design_V1 as rcsa
+    s=context.scene
+    p=s.formation_kit
+    layout.prop(p,"fx_tab",expand=True)
+    if p.fx_tab=="RCSA":
+        rcsa.RCSA_PT_rcsa_light_effects.draw(SimpleNamespace(layout=layout),context)
+        return
+    box=layout.box()
+    box.label(text="Set Color / RCSA",icon="COLOR")
+    row=box.row(align=True)
+    row.prop(s,"rcsa_color_1",text="")
+    row.operator("rcsa.swap_colors",text="",icon="UV_SYNC_SELECT")
+    row.prop(s,"rcsa_color_2",text="")
+    if p.fx_tab=="COLOR":
+        row=box.row(align=True)
+        for i in (1,2):
+            row.operator("rcsa.apply_simple_color",text=f"Apply {i}").color_index=i
+        box.prop(s,"rcsa_custom_gradient",text="Custom Gradient")
+        if s.rcsa_custom_gradient: rcsa.color_ramp.draw_custom_colors(box,s)
+        box.prop(s,"rcsa_custom_fade_axis" if s.rcsa_custom_gradient else "rcsa_fade_axis",text="Mode")
+        box.operator("rcsa.fade_colors",text="Fade to")
+        box.operator("rcsa.utility_set_keyframe",text="Set Keyframe (Current)")
+        box.operator("rcsa.bake_color_modal",text="Bake Color Animation")
+        return
+    layout.prop(p,"fx_scope",text="Drones")
+    layout.prop(p,"fx_kind",text="Effect")
+    if p.fx_kind=="RAINBOW": layout.label(text="Rainbow uses its own spectrum")
+    row=layout.row(align=True)
+    row.prop(s,"rcsa_light_start_frame",text="Start")
+    row.prop(s,"rcsa_light_end_frame",text="End")
+    layout.prop(p,"fx_cycles")
+    if p.fx_kind in {"AURORA","RADAR","RIPPLE","RAINBOW"}: layout.prop(p,"fx_bands")
+    if p.fx_kind=="TWINKLE": layout.prop(p,"fx_seed")
+    layout.prop(p,"fx_brightness")
+    layout.prop(p,"fx_fade")
+    layout.prop(p,"fx_reverse")
+    layout.prop(p,"fx_replace")
+    layout.label(text="Bake replaces endpoint LED keys")
+    for key,label in (("CHECK_FX","Check Lights"),("BAKE_FX","Bake Light Effects")):
+        layout.operator("formation_fix.animation_tool",text=label).action=key
