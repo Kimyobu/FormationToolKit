@@ -177,7 +177,7 @@ def analyze(scene, objects, start, end):
             "Linear estimate only. Includes dark drones.")
 
 
-def fade(scene,objects,start,end,source,target):
+def fade(scene,objects,start,end,source,target,check_only=False):
     from RCSA_UI_Design_V1 import rcsa_set_object_color_keyframe
     from . import clear_preview
     if source==target or not all(any(o.get(GROUP)==g for o in objects) for g in (source,target)):
@@ -196,6 +196,7 @@ def fade(scene,objects,start,end,source,target):
         on=(*base[:3],1.)
         off=(0.,0.,0.,1.)
         plan.append((o,on,off) if o.get(GROUP)==source else (o,off,on))
+    if check_only: return
     clear_preview()
     original=scene.frame_current,scene.frame_subframe
     try:
@@ -357,7 +358,7 @@ def movement(base, p, count):
         yield v*min(1.,(1-np.cos(np.pi*min(1.,min(i,count-i)/max(1,count*.15))))/2)
 
 
-def motion(scene,objects,p,preview):
+def motion(scene,objects,p,preview,info=None):
     from . import signature,clear_preview
     from .boundary import FlightBox
     chosen,others=partition(bpy.context,objects)
@@ -400,6 +401,7 @@ def motion(scene,objects,p,preview):
         if i%32==0: yield "Building motion",.1
     raw=timeline.norm(np.diff(delta,axis=0)).max()*fps
     if raw<1e-7: raise ValueError("No movement. Change effect, axis or duration.")
+    if info is not None: info["raw"]=raw
     scale=min(1.,speed*.995/raw) if p.motion_limit else 1.
     path=(base+delta*scale).astype(np.float32).astype(float)
     peak=timeline.norm(np.diff(path,axis=0)).max()*fps
