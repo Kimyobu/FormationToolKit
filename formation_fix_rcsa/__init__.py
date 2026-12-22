@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 5),
+    "version": (4, 2, 6),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -1144,6 +1144,7 @@ class FORMATION_Settings(bpy.types.PropertyGroup):
     motion_flex: FloatProperty(name="Wing Flex",default=.6,min=0,max=3)
     motion_limit: BoolProperty(name="Auto Limit Speed",default=True)
     fx_tab: EnumProperty(items=[("COLOR","Set Color",""),("RCSA","RCSA",""),("EXTRA","Extra FX","")],default="EXTRA")
+    fx_palette: BoolProperty(name="Use RCSA Palette",default=False)
     fx_gradient: BoolProperty(name="Custom Gradient",default=False,
         description="Use the RCSA Set Color ramp for Extra FX without changing the Set Color mode")
     fx_scope: choices("SELECTED ALL A B C","SELECTED")
@@ -1351,7 +1352,7 @@ class FORMATION_OT_game(bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2 Beta 6"
+    bl_label="Formation Toolkit  4.2 Beta 7"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
@@ -1444,7 +1445,7 @@ class FORMATION_PT_main(bpy.types.Panel):
         layout.separator()
         if not brush.ACTIVE: layout.operator("formation_fix.update_zip",icon='FILE_FOLDER')
 
-classes=(jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
+classes=(selection.FORMATION_UL_palettes,selection.RampTool,jobs.CancelJob,selection.Bloom,jobs.Suggest,selection.AnimationTool,FORMATION_Settings,FORMATION_OT_make,FORMATION_OT_fix,FORMATION_OT_update,FORMATION_OT_game,FORMATION_PT_main)
 from . import brush
 
 def register():

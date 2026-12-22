@@ -496,8 +496,7 @@ def light_targets(scene,p):
 
 
 def gradient_signature(scene):
-    from RCSA_UI_Design_V1 import color_ramp
-    node=color_ramp.custom_ramp(scene)
+    node=effect_node(scene)
     if not node: return None
     ramp=node.color_ramp
     return (ramp.interpolation,ramp.color_mode,ramp.hue_interpolation,
@@ -582,9 +581,8 @@ def light_bake(scene,p,check):
         scene.frame_set(original[0],subframe=original[1])
     ramp=None
     if p.fx_gradient:
-        from RCSA_UI_Design_V1 import color_ramp
-        node=color_ramp.custom_ramp(scene)
-        if not node: raise ValueError("Click Create Color Ramp first")
+        node=effect_node(scene)
+        if not node: raise ValueError("Add or select an RCSA palette" if p.fx_palette else "Click Create Color Ramp first")
         ramp=node.color_ramp
     values=light_values(points,p,n,colors,ramp)
     if not np.isfinite(values).all(): raise ValueError("Invalid color or position")
@@ -643,15 +641,16 @@ def light_panel(layout,context):
     p=s.formation_kit
     layout.prop(p,"fx_tab",expand=True)
     if p.fx_tab=="RCSA":
-        rcsa.RCSA_PT_rcsa_light_effects.draw(SimpleNamespace(layout=layout),context)
+        rcsa.RCSA_PT_rcsa_light_effects.draw(SimpleNamespace(layout=PaletteLayout(layout)),context)
         return
     box=layout.box()
     box.label(text="Set Color / RCSA",icon="COLOR")
     if p.fx_tab=="EXTRA":
         box.prop(p,"fx_gradient",toggle=True)
     if p.fx_tab=="EXTRA" and p.fx_gradient:
-        rcsa.color_ramp.draw_custom_colors(box,s)
-        box.label(text="Shared with RCSA Set Color")
+        box.prop(p,"fx_palette",toggle=True)
+        if p.fx_palette: palette_controls(box,s,rcsa)
+        else: custom_controls(box,s,rcsa)
     else:
         row=box.row(align=True)
         row.prop(s,"rcsa_color_1",text="")
@@ -662,7 +661,7 @@ def light_panel(layout,context):
         for i in (1,2):
             row.operator("rcsa.apply_simple_color",text=f"Apply {i}").color_index=i
         box.prop(s,"rcsa_custom_gradient",text="Custom Gradient")
-        if s.rcsa_custom_gradient: rcsa.color_ramp.draw_custom_colors(box,s)
+        if s.rcsa_custom_gradient: custom_controls(box,s,rcsa)
         box.prop(s,"rcsa_custom_fade_axis" if s.rcsa_custom_gradient else "rcsa_fade_axis",text="Mode")
         box.operator("rcsa.fade_colors",text="Fade to")
         box.operator("rcsa.utility_set_keyframe",text="Set Keyframe (Current)")
@@ -684,3 +683,142 @@ def light_panel(layout,context):
     layout.label(text="Bake replaces endpoint LED keys")
     for key,label in (("CHECK_FX","Check Lights"),("BAKE_FX","Bake Light Effects")):
         layout.operator("formation_fix.animation_tool",text=label).action=key
+
+
+def effect_node(scene):
+    import RCSA_UI_Design_V1 as rcsa
+    if scene.formation_kit.fx_palette:
+        return rcsa.get_active_color_ramp(scene)
+    return rcsa.color_ramp.custom_ramp(scene)
+
+
+class FORMATION_UL_palettes(bpy.types.UIList):
+    def draw_item(self,context,layout,data,item,icon,active_data,active_propname,index):
+        import RCSA_UI_Design_V1 as rcsa
+        node=rcsa.rcsa_peek_palette_ramp(item)
+        row=layout.split(factor=.46,align=True)
+        row.prop(item,"name",text="",emboss=False)
+        colors=row.row(align=True)
+        if node:
+            for i in range(7):
+                colors.template_node_socket(color=node.color_ramp.evaluate(i/6))
+        else:
+            colors.label(text="Missing ramp")
+
+
+def write_stops(ramp,stops):
+    # Keep one element while rebuilding, avoiding index changes when stops cross.
+    while len(ramp.elements)>1:
+        ramp.elements.remove(ramp.elements[-1])
+    ramp.elements[0].position=stops[0][0]
+    ramp.elements[0].color=stops[0][1]
+    for pos,color in stops[1:]:
+        ramp.elements.new(pos).color=color
+
+
+class RampTool(bpy.types.Operator):
+    bl_idname="formation_fix.ramp"
+    bl_label="Gradient Tools"
+    bl_options={'UNDO'}
+    action: bpy.props.EnumProperty(items=[("FLIP","Flip","Reverse stops"),
+                                         ("RESET","Reset","Restore black to white"),
+                                         ("LOAD","Copy to Custom","Replace Set Color gradient"),
+                                         ("SAVE","Save as Palette","Add a new RCSA palette")])
+    palette: bpy.props.BoolProperty(default=False)
+
+    @classmethod
+    def description(cls,context,properties):
+        return {"FLIP":"Flip gradient","RESET":"Reset gradient to black and white",
+                "LOAD":"Copy selected palette to Set Color","SAVE":"Save custom ramp as new RCSA palette"}.get(properties.action,"Gradient")
+
+    def invoke(self,context,event):
+        if self.action in {"RESET","LOAD"}:
+            return context.window_manager.invoke_confirm(self,event,message="Replace the current gradient?")
+        return self.execute(context)
+
+    def execute(self,context):
+        import RCSA_UI_Design_V1 as rcsa
+        scene=context.scene
+        node=rcsa.get_active_color_ramp(scene) if self.palette else rcsa.color_ramp.custom_ramp(scene)
+        if not node:
+            self.report({'WARNING'},"Create or select a color ramp first")
+            return {'CANCELLED'}
+        ramp=node.color_ramp
+        if self.action=="FLIP":
+            write_stops(ramp,[(1-e.position,tuple(e.color)) for e in reversed(list(ramp.elements))])
+        elif self.action=="RESET":
+            write_stops(ramp,[(0,(0,0,0,1)),(1,(1,1,1,1))])
+            ramp.color_mode="RGB"
+            ramp.interpolation="LINEAR"
+            ramp.hue_interpolation="NEAR"
+        else:
+            if self.action=="SAVE":
+                if bpy.ops.rcsa.add_palette()!={'FINISHED'}: return {'CANCELLED'}
+                dest=rcsa.get_active_color_ramp(scene)
+            else:
+                dest=rcsa.color_ramp.ensure_custom_ramp(scene)
+            if not dest: return {'CANCELLED'}
+            out=dest.color_ramp
+            write_stops(out,[(e.position,tuple(e.color)) for e in ramp.elements])
+            out.color_mode=ramp.color_mode
+            out.interpolation=ramp.interpolation
+            out.hue_interpolation=ramp.hue_interpolation
+        return {'FINISHED'}
+
+
+def ramp_buttons(layout,node,palette):
+    row=layout.row(align=True)
+    op=row.operator("formation_fix.ramp",text="Flip",icon="ARROW_LEFTRIGHT")
+    op.action="FLIP"
+    op.palette=palette
+    eye=row.row(align=True)
+    eye.context_pointer_set("color_ramp",node.color_ramp)
+    eye.operator("ui.eyedropper_colorramp",text="Pick",icon="EYEDROPPER")
+    op=row.operator("formation_fix.ramp",text="Reset",icon="LOOP_BACK")
+    op.action="RESET"
+    op.palette=palette
+
+
+def custom_controls(box,s,rcsa):
+    node=rcsa.color_ramp.custom_ramp(s)
+    if node: ramp_buttons(box,node,False)
+    rcsa.color_ramp.draw_custom_colors(box,s)
+    if node:
+        op=box.operator("formation_fix.ramp",text="Save as RCSA Palette",icon="ADD")
+        op.action="SAVE"
+        op.palette=False
+
+
+def palette_controls(box,s,rcsa):
+    row=box.row()
+    row.template_list("FORMATION_UL_palettes","fx",s,"rcsa_palettes",s,"rcsa_palette_index",rows=3)
+    ops=row.column(align=True)
+    for name,icon in [("add","ADD"),("remove","REMOVE"),("copy","DUPLICATE")]:
+        ops.operator("rcsa."+name+"_palette",text="",icon=icon)
+    node=rcsa.get_active_color_ramp(s)
+    if node:
+        box.label(text="Editing shared RCSA palette",icon="INFO")
+        ramp_buttons(box,node,True)
+        box.template_color_ramp(node,"color_ramp",expand=True)
+        op=box.operator("formation_fix.ramp",text="Copy to Set Color",icon="COPYDOWN")
+        op.action="LOAD"
+        op.palette=True
+
+
+class PaletteLayout:
+    """Keep RCSA's effect controls while enhancing its embedded palette editor."""
+    def __init__(self,layout):
+        self.layout=layout
+
+    def __getattr__(self,key):
+        attr=getattr(self.layout,key)
+        if key in {"box","column","row"}:
+            return lambda *a,**kw: PaletteLayout(attr(*a,**kw))
+        return attr
+
+    def template_list(self,kind,*args,**kwargs):
+        self.layout.template_list("FORMATION_UL_palettes" if kind=="RCSA_UL_palette_list" else kind,*args,**kwargs)
+
+    def template_color_ramp(self,node,*args,**kwargs):
+        ramp_buttons(self.layout,node,True)
+        self.layout.template_color_ramp(node,*args,**kwargs)

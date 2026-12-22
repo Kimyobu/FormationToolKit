@@ -67,3 +67,19 @@ for frame in range(41):
     s.frame_set(frame)
     assert np.allclose(ds[0].color[:3],ramp.evaluate((phase+frame/40)%1)[:3],atol=1e-5)
 print("PASS lights and custom gradient")
+assert bpy.ops.formation_fix.ramp(action="SAVE")=={'FINISHED'}
+p.fx_palette=True
+shared=rcsa.get_active_color_ramp(s).color_ramp
+assert np.allclose(shared.evaluate(.5),(0,1,0,1))
+bpy.ops.formation_fix.ramp(action="FLIP",palette=True)
+assert np.allclose(shared.evaluate(0),(0,0,1,1))
+assert np.allclose(ramp.evaluate(0),(1,0,0,1))
+kit.jobs.run_sync(kit.selection.light_bake(s,p,False))
+for frame in range(41):
+    s.frame_set(frame)
+    assert np.allclose(ds[0].color[:3],shared.evaluate((phase+frame/40)%1)[:3],atol=1e-5)
+bpy.ops.formation_fix.ramp(action="LOAD",palette=True)
+bpy.ops.formation_fix.ramp(action="RESET",palette=True)
+assert np.allclose(shared.evaluate(.5),(.5,.5,.5,1))
+assert np.allclose(ramp.evaluate(0),(0,0,1,1))
+print("PASS shared palettes")

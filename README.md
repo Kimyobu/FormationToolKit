@@ -1,10 +1,14 @@
 # Formation Toolkit
 
-**สาขาเบตา · 4.2 Beta 6** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+**สาขาเบตา · 4.2 Beta 7** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
 
 **ภาษาไทย** · [English](README.en.md)
 
 ## 11 Light Effects
+
+ใน Extra FX เปิด **Custom Gradient → Use RCSA Palette** แล้วเลือกแถวจากตัวอย่าง 7 สี การแก้สีจะเปลี่ยน Palette ของ RCSA ด้วย ถ้าต้องการแก้แยก กด **Copy to Set Color** แล้วปิด **Use RCSA Palette** ใช้ **Save as RCSA Palette** เพื่อบันทึกเป็นชุดใหม่
+
+**Flip** กลับทิศสี · **Pick** ลากดูดสีจากหน้าจอ · **Reset** คืนค่าไล่จากดำไปขาว
 
 เลือกโดรนก่อนใช้ **Set Color** และ **RCSA** ทั้งสองส่วนใช้เครื่องมือและค่าร่วมกับ RCSA EDU โดยตรง ส่วน **Extra FX** ใช้สีคู่เดียวกันและช่วง Start/End ร่วมกัน เลือก Selected, All หรือกลุ่ม A/B/C ได้ เปิด Custom Gradient เพื่อใช้ Color Ramp ร่วมกับ RCSA Set Color ทั้ง 7 เอฟเฟกต์ หากยังไม่มีให้กด Create Color Ramp เมื่อปิดตัวเลือกนี้ Rainbow จะใช้สเปกตรัมเดิม
 
