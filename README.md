@@ -1,12 +1,12 @@
 # Formation Toolkit
 
-**สาขาเบตา · 4.2 Beta 5** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
+**สาขาเบตา · 4.2 Beta 6** · [คู่มือ Animation](ADVANCED.md) · [กลับไปที่ main](https://github.com/Kimyobu/FormationToolKit/tree/main)
 
 **ภาษาไทย** · [English](README.en.md)
 
 ## 11 Light Effects
 
-เลือกโดรนก่อนใช้ **Set Color** และ **RCSA** ทั้งสองส่วนใช้เครื่องมือและค่าร่วมกับ RCSA EDU โดยตรง ส่วน **Extra FX** ใช้สีคู่เดียวกันและช่วง Start/End ร่วมกัน เลือก Selected, All หรือกลุ่ม A/B/C ได้ Rainbow ใช้สเปกตรัมของตัวเอง
+เลือกโดรนก่อนใช้ **Set Color** และ **RCSA** ทั้งสองส่วนใช้เครื่องมือและค่าร่วมกับ RCSA EDU โดยตรง ส่วน **Extra FX** ใช้สีคู่เดียวกันและช่วง Start/End ร่วมกัน เลือก Selected, All หรือกลุ่ม A/B/C ได้ เปิด Custom Gradient เพื่อใช้ Color Ramp ร่วมกับ RCSA Set Color ทั้ง 7 เอฟเฟกต์ หากยังไม่มีให้กด Create Color Ramp เมื่อปิดตัวเลือกนี้ Rainbow จะใช้สเปกตรัมเดิม
 
 กด Check Lights ก่อน Bake Light Effects ระบบใช้ตำแหน่งเฟรมเริ่มเป็นต้นแบบแล้วเขียนคีย์สีรายเฟรม โดยแทนคีย์ที่ขอบช่วง หากต้องการแทนคีย์สีภายในช่วงด้วยให้เปิด Replace Interior Keys ควรสำรองงานก่อนใช้ ปุ่ม Bloom ทุกแท็บควบคุม RCSA ที่อาจสร้าง Compositor ใหม่
 

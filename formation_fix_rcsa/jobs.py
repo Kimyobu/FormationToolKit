@@ -265,7 +265,7 @@ def fingerprint(scene):
     active_obj=bpy.context.view_layer.objects.active
     return (scene.session_uid,scene.frame_current,scene.frame_subframe,freeze(p),
             freeze(scene.drone_brush) if p.tool=="8" else None,
-            (scene.rcsa_light_start_frame,scene.rcsa_light_end_frame,tuple(scene.rcsa_color_1),tuple(scene.rcsa_color_2)) if p.tool=="11" else None,
+            (scene.rcsa_light_start_frame,scene.rcsa_light_end_frame,tuple(scene.rcsa_color_1),tuple(scene.rcsa_color_2),selection.gradient_signature(scene) if p.fx_gradient else None) if p.tool=="11" else None,
             p.source.as_string() if p.source else None,
             active_obj.session_uid if active_obj else None,
             bpy.context.window_manager.formation_light,signature(scene,objects),
@@ -404,7 +404,7 @@ def find_settings(scene):
         detail=yield from selection.light_bake(scene,p,True)
         n=scene.rcsa_light_end_frame-scene.rcsa_light_start_frame
         patch={"fx_cycles":min(p.fx_cycles,max(1,n//8)),"fx_fade":min(p.fx_fade,n//2)}
-        if p.fx_kind!="RAINBOW" and tuple(scene.rcsa_color_1[:3])==tuple(scene.rcsa_color_2[:3]):
+        if not p.fx_gradient and p.fx_kind!="RAINBOW" and tuple(scene.rcsa_color_1[:3])==tuple(scene.rcsa_color_2[:3]):
             detail+=" | Choose distinct colors for visible contrast"
     elif p.tool=="10":
         patch,detail=yield from light_options(scene,ds,p)

@@ -43,5 +43,27 @@ p.fx_scope="ALL"
 p.fx_kind="RAINBOW"
 print(kit.jobs.run_sync(kit.selection.light_bake(s,p,False)))
 assert all(o.animation_data.action!=actions[k] for k,o in enumerate(ds) if k>=120)
-print("PASS lights")
-
+assert not p.fx_gradient
+p.fx_gradient=True
+ramp=rcsa.color_ramp.ensure_custom_ramp(s).color_ramp
+while len(ramp.elements)>2: ramp.elements.remove(ramp.elements[1])
+ramp.elements[0].color=(1,0,0,1)
+ramp.elements[-1].color=(0,0,1,1)
+ramp.elements.new(.5).color=(0,1,0,1)
+ramp.interpolation="CONSTANT"
+for name in kit.selection.LIGHTS.split():
+    p.fx_kind=name
+    assert "3 stops" in kit.jobs.run_sync(kit.selection.light_bake(s,p,True))
+p.fx_kind="RAINBOW"
+p.fx_scope="A"
+before=kit.jobs.fingerprint(s)
+ramp.interpolation="LINEAR"
+assert kit.jobs.fingerprint(s)!=before
+kit.jobs.run_sync(kit.selection.light_bake(s,p,False))
+import numpy as np
+pts=np.array([tuple(o.matrix_world.translation) for o in ds[:120]])
+phase=(pts[0,0]-pts[:,0].mean())/np.ptp(pts,axis=0).max()*p.fx_bands
+for frame in range(41):
+    s.frame_set(frame)
+    assert np.allclose(ds[0].color[:3],ramp.evaluate((phase+frame/40)%1)[:3],atol=1e-5)
+print("PASS lights and custom gradient")

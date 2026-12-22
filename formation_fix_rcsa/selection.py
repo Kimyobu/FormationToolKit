@@ -495,7 +495,16 @@ def light_targets(scene,p):
     return ds
 
 
-def light_values(points,p,frames,colors):
+def gradient_signature(scene):
+    from RCSA_UI_Design_V1 import color_ramp
+    node=color_ramp.custom_ramp(scene)
+    if not node: return None
+    ramp=node.color_ramp
+    return (ramp.interpolation,ramp.color_mode,ramp.hue_interpolation,
+            tuple((e.position,tuple(e.color)) for e in ramp.elements))
+
+
+def light_values(points,p,frames,colors,ramp=None):
     """Use the start pose for a pattern that travels with each drone."""
     q=points-points.mean(0)
     x,y,z=q.T
@@ -510,7 +519,10 @@ def light_values(points,p,frames,colors):
     tau=2*np.pi
     if kind=="RAINBOW":
         h=t+x*p.fx_bands
-        rgb=.5+.5*np.cos(tau*(h[:,:,None]+np.array([0,-1/3,1/3])))
+        if ramp is None:
+            rgb=.5+.5*np.cos(tau*(h[:,:,None]+np.array([0,-1/3,1/3])))
+        else:
+            w=h%1
     else:
         if kind=="TWINKLE":
             rng=np.random.default_rng(p.fx_seed)
@@ -527,8 +539,14 @@ def light_values(points,p,frames,colors):
             w=(.5+.5*np.cos(tau*(r*p.fx_bands-t)))**3
         else:
             w=.5+.5*np.sin(tau*(x*p.fx_bands-t+.18*np.sin(tau*(z+t))))
-        w=np.clip(w,0,1)[:,:,None]
-        rgb=colors[0]+w*(colors[1]-colors[0])
+        w=np.clip(w,0,1)
+        if ramp is None:
+            rgb=colors[0]+w[:,:,None]*(colors[1]-colors[0])
+    if ramp is not None:
+        # Sample the native ramp so even closely spaced constant stops remain exact.
+        levels,inverse=np.unique(w.astype(np.float32).ravel(),return_inverse=True)
+        palette=np.array([ramp.evaluate(float(level))[:3] for level in levels])
+        rgb=palette[inverse].reshape(frames,len(points),3)
     fade=min(p.fx_fade,(frames-1)//2)
     if fade:
         u=np.arange(frames)
@@ -562,9 +580,16 @@ def light_bake(scene,p,check):
         points=np.array([tuple(o.matrix_world.translation) for o in ds])
     finally:
         scene.frame_set(original[0],subframe=original[1])
-    values=light_values(points,p,n,colors)
+    ramp=None
+    if p.fx_gradient:
+        from RCSA_UI_Design_V1 import color_ramp
+        node=color_ramp.custom_ramp(scene)
+        if not node: raise ValueError("Click Create Color Ramp first")
+        ramp=node.color_ramp
+    values=light_values(points,p,n,colors,ramp)
     if not np.isfinite(values).all(): raise ValueError("Invalid color or position")
     report=f"{p.fx_kind} / {len(ds)} drones / {start}-{end} | {n*len(ds)} LED samples / {(n-1)*scene.render.fps_base/scene.render.fps:.2f} s"
+    if ramp is not None: report+=f" | Custom Gradient ({len(ramp.elements)} stops)"
     if check: return "Ready | "+report
     clear_preview()
     try:
@@ -622,10 +647,16 @@ def light_panel(layout,context):
         return
     box=layout.box()
     box.label(text="Set Color / RCSA",icon="COLOR")
-    row=box.row(align=True)
-    row.prop(s,"rcsa_color_1",text="")
-    row.operator("rcsa.swap_colors",text="",icon="UV_SYNC_SELECT")
-    row.prop(s,"rcsa_color_2",text="")
+    if p.fx_tab=="EXTRA":
+        box.prop(p,"fx_gradient",toggle=True)
+    if p.fx_tab=="EXTRA" and p.fx_gradient:
+        rcsa.color_ramp.draw_custom_colors(box,s)
+        box.label(text="Shared with RCSA Set Color")
+    else:
+        row=box.row(align=True)
+        row.prop(s,"rcsa_color_1",text="")
+        row.operator("rcsa.swap_colors",text="",icon="UV_SYNC_SELECT")
+        row.prop(s,"rcsa_color_2",text="")
     if p.fx_tab=="COLOR":
         row=box.row(align=True)
         for i in (1,2):
@@ -639,7 +670,7 @@ def light_panel(layout,context):
         return
     layout.prop(p,"fx_scope",text="Drones")
     layout.prop(p,"fx_kind",text="Effect")
-    if p.fx_kind=="RAINBOW": layout.label(text="Rainbow uses its own spectrum")
+    if p.fx_kind=="RAINBOW" and not p.fx_gradient: layout.label(text="Rainbow uses its own spectrum")
     row=layout.row(align=True)
     row.prop(s,"rcsa_light_start_frame",text="Start")
     row.prop(s,"rcsa_light_end_frame",text="End")
