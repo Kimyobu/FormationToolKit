@@ -37,12 +37,51 @@ class Updates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.check_url(url)
 
+    def setUp(self):
+        self.info=client.choose_release([row("v4.2.11")],"STABLE")
+        self.enterContext(patch.object(client.time,"sleep"))
+
+    def test_stable_fallback(self):
+        with patch.object(client,"metadata",side_effect=[TimeoutError(),self.info]) as read:
+            self.assertEqual(client.fetch("STABLE"),self.info)
+            self.assertEqual(read.call_args.args,(client.MANIFEST,))
+        with patch.object(client,"metadata",side_effect=TimeoutError()) as read:
+            with self.assertRaises(TimeoutError): client.fetch("BETA")
+            self.assertEqual(read.call_count,4)
+
+    def test_resume(self):
+        for mode in ("partial","restart","bad range"):
+            response=io.BytesIO(b"zip" if mode=="restart" else b"ip")
+            if mode!="restart":
+                response.status=206
+                response.headers={"Content-Range":"bytes 1-2/3" if mode=="partial" else "bytes 0-2/3"}
+            with tempfile.TemporaryDirectory() as tmp, patch.object(
+                    client,"request",side_effect=[io.BytesIO(b"z"),response]) as read:
+                dest=Path(tmp)/"package.zip"
+                if mode=="bad range":
+                    with self.assertRaises(ValueError): client.download(self.info,dest)
+                else:
+                    client.download(self.info,dest)
+                    self.assertEqual(dest.read_bytes(),b"zip")
+                read.assert_called_with(self.info["url"],1)
+
+    def test_selected_release(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(client,"fetch") as api, patch.object(
+                client,"request",return_value=io.BytesIO(b"zip")) as read:
+            for override in ({},{"url":"https://example.org/a.zip"},{"sha":"0"*64}):
+                (Path(tmp)/"selected.json").write_text(client.json.dumps(dict(self.info,**override)))
+                client.worker(tmp,"STABLE",self.info["tag"],self.info["sha"])
+                result=client.json.loads((Path(tmp)/"result.json").read_text())
+                self.assertIn("error" if override else "release",result)
+            api.assert_not_called()
+            read.assert_called_once_with(self.info["url"])
+
     def test_integrity(self):
         info=client.choose_release([row("v4.2.9")],"STABLE")
         with tempfile.TemporaryDirectory() as temp:
             for i,data in enumerate((b"zip",b"bad",b"zi",b"zipX")):
                 dest=Path(temp)/str(i)
-                with patch.object(client,"request",return_value=io.BytesIO(data)):
+                with patch.object(client,"request",side_effect=lambda *args:io.BytesIO(data)):
                     if i:
                         with self.assertRaises(ValueError): client.download(info,dest)
                     else:

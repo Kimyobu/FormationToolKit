@@ -123,7 +123,8 @@ Cancel Download|ยกเลิกการดาวน์โหลด
 Roll Back|ย้อนกลับรุ่นก่อน
 What's New|มีอะไรใหม่
 Update Channel|ช่องทางอัปเดต
-Check every 24 hours|ตรวจทุก 24 ชั่วโมง
+Automatic checks|ตรวจรุ่นอัตโนมัติ
+Check interval|ความถี่ในการตรวจ
 Auto Install|ติดตั้งอัตโนมัติ
 Updates|การอัปเดต
 Language|ภาษา
@@ -317,12 +318,20 @@ def describe(cls, context, properties):
 LANG=[("EN","EN","English"),("TH","TH","ไทย")]
 
 
+def refresh_interval(self,context):
+    from . import updater
+    updater.next_check=0.0
+
+
 class Preferences(bpy.types.AddonPreferences):
     bl_idname=__package__
     ui_lang: bpy.props.EnumProperty(name="UI Lang",items=LANG,default="EN",description="Panel language / ภาษาเมนู")
     doc_lang: bpy.props.EnumProperty(name="Doc Lang",items=LANG,default="EN",description="Tooltip language / ภาษาคำอธิบาย")
-    check_updates: bpy.props.BoolProperty(name="Check every 24 hours",default=True,
+    check_updates: bpy.props.BoolProperty(name="Automatic checks",default=True,
         description="Check GitHub when Blender allows online access / ตรวจรุ่นเมื่อ Blender อนุญาตให้ออนไลน์")
+    check_interval: bpy.props.EnumProperty(name="Check interval",items=[
+        ("15","15 min",""),("60","1 hour",""),("360","6 hours",""),("1440","24 hours","")],
+        default="60",update=refresh_interval)
     auto_install: bpy.props.BoolProperty(name="Auto Install",default=False,
         description="Install newer releases on automatic checks in a clean idle session / ติดตั้งรุ่นใหม่เมื่อตรวจอัตโนมัติและไม่มีงานค้าง")
     channel: bpy.props.EnumProperty(name="Update Channel",items=[

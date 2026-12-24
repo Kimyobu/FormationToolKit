@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 11),
+    "version": (4, 2, 12),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -1400,7 +1400,7 @@ class FORMATION_OT_game(jobs.Job,bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2.11"
+    bl_label="Formation Toolkit  4.2.12"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'

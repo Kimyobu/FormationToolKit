@@ -1,6 +1,6 @@
 # Formation Toolkit
 
-**Formation Toolkit 4.2.11** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.11/FormationToolkit_4.2.11_Windows_x64.zip) · [Animation guide](ADVANCED.md)
+**Formation Toolkit 4.2.12** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.12/FormationToolkit_4.2.12_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 [ภาษาไทย](README.md) · **English**
 
@@ -20,7 +20,7 @@ From 4.2.9, choose **12 Setting → Check for Updates → Download & Install**.
 
 ## Updating from 4.2.8
 
-Close GroundView, save your scene and use Update from ZIP once to install 4.2.11. Future releases are available under **12 Setting**. Enable Allow Online Access in Blender to check GitHub, or continue using offline ZIPs. Checks run every 24 hours by default. Stable excludes pre-releases, Beta includes them. Read What's New before selecting Download & Install. Automatic installation is opt-in. GroundView ships with every Toolkit ZIP.
+Close GroundView, save your scene and use Update from ZIP once to install 4.2.12. Future releases are available under **12 Setting**. Enable Allow Online Access in Blender to check GitHub, or continue using offline ZIPs. Checks run hourly by default. Choose 15 minutes, 1, 6 or 24 hours under Check interval. Interrupted downloads retry within the same job and verify SHA-256 before installation. Stable excludes pre-releases, Beta includes them. Read What's New before selecting Download & Install. Automatic installation is opt-in. GroundView ships with every Toolkit ZIP.
 
 Roll Back becomes available once this updater has backed up a previous installation. Updating from 4.2.8 with the old updater does not create that snapshot.
 
@@ -32,7 +32,7 @@ Formation Toolkit works with drones created by RCSA EDU. Install and enable both
 
 ## Installation on Windows x64
 
-Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.11 using the links below. Keep both ZIP files intact.
+Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.12 using the links below. Keep both ZIP files intact.
 
 ### 1. Install Blender
 
@@ -48,7 +48,7 @@ Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.11 using
 
 ### 3. Install Formation Toolkit
 
-1. Download [FormationToolkit_4.2.11_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.11/FormationToolkit_4.2.11_Windows_x64.zip). GroundView is included.
+1. Download [FormationToolkit_4.2.12_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.12/FormationToolkit_4.2.12_Windows_x64.zip). GroundView is included.
 2. Return to **Edit → Preferences → Add-ons → upper-right dropdown → Install from Disk…**, select the Toolkit ZIP and confirm.
 3. Search for **RCSA Formation Toolkit** and make sure it is enabled. Close Preferences and open the **3D Viewport** sidebar. You should now see both **Formation** and **RCSA Tool**.
 

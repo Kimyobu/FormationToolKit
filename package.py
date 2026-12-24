@@ -1,12 +1,14 @@
 """Package the add-on with a standalone Windows GroundView build."""
 from pathlib import Path
+import hashlib
+import json
 import sys
 import zipfile
 
 root = Path(__file__).resolve().parent
 addon = root / "formation_fix_rcsa"
 viewer = Path(sys.argv[1]).resolve(strict=True)
-output = root / "FormationToolkit_4.2.11_Windows_x64.zip"
+output = root / "FormationToolkit_4.2.12_Windows_x64.zip"
 
 
 def packaged_source(source):
@@ -34,4 +36,13 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as arch
         elif source.suffix == ".png":
             archive.write(source, source.relative_to(root))
     archive.write(viewer, "formation_fix_rcsa/GroundView.exe")
-print(output)
+tag = "v" + output.name.split("_")[1]
+manifest = output.with_name("FormationToolkit-update.json")
+with output.open("rb") as stream:
+    digest = hashlib.file_digest(stream,"sha256").hexdigest()
+base = "https://github.com/Kimyobu/FormationToolKit/releases"
+manifest.write_text(json.dumps({
+    "tag": tag, "url": f"{base}/download/{tag}/{output.name}",
+    "size": output.stat().st_size, "sha": digest, "notes": f"{base}/tag/{tag}"
+}, indent=2), encoding="utf8")
+print(output, manifest, sep="\n")

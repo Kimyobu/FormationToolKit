@@ -17,7 +17,7 @@ import bpy
 
 MODULE = "formation_fix_rcsa"
 if "version_key" not in globals() and __package__:
-    from .release_client import version_key
+    from .release_client import version_key, validate_release
 
 
 
@@ -164,6 +164,7 @@ task = None
 pending = None
 latest = None
 channel = None
+checked_at = 0.0
 status = ""
 notes = False
 percent = 0.0
@@ -190,7 +191,7 @@ def available(ctx):
 
 
 def restore_cache(preference):
-    global channel,next_check,latest,status,notes
+    global channel,next_check,latest,status,notes,checked_at
     channel = preference.channel
     next_check = 0.0
     latest = None
@@ -202,10 +203,12 @@ def restore_cache(preference):
         info = data["release"]
         if not all(isinstance(info[k],str) for k in ("tag","sha","notes")):
             return
-        version_key(info["tag"])
-        # The cache is for display only. The worker fetches fresh metadata
-        # and checks both the tag and digest again before any download.
-        next_check = min(float(data["next"]),time.time()+86400)
+        info = validate_release(info,channel)
+        checked = float(data.get("checked",float(data["next"])-86400))
+        age = time.time()-checked
+        if not 0<=age<=86400: return
+        checked_at = checked
+        next_check = checked+int(preference.check_interval)*60
         latest = info
         status = "New update available" if available(bpy.context) else "Last check: up to date"
     except (OSError,KeyError,TypeError,ValueError):
@@ -241,15 +244,19 @@ def start(download=False,automatic=False):
         status = "Enable Allow Online Access in Blender Preferences or use Update from ZIP."
         return
     if download and not available(bpy.context): return
+    if download and not 0<=time.time()-checked_at<=86400:
+        download=False
+        latest=None
+    if channel!=prefs(bpy.context).channel: latest=None
     channel = prefs(bpy.context).channel
     folder = tempfile.TemporaryDirectory(prefix="formation-fetch-")
     client = Path(__file__).with_name("release_client.py")
     if not client.exists(): client = Path(__file__)
     args = [str(Path(sys.prefix)/"bin"/"python.exe"),"-I",str(client),folder.name,channel]
     if download:
+        (Path(folder.name)/"selected.json").write_text(json.dumps(latest),encoding="utf8")
         args.extend([latest["tag"],latest["sha"]])
     else:
-        latest = None
         notes = False
     try:
         child = subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
@@ -278,7 +285,7 @@ def cancel(reason="Canceled"):
 
 
 def poll():
-    global latest,status,task,percent,next_check
+    global latest,status,task,percent,next_check,checked_at
     child,folder,download,automatic,began = task
     ctx = bpy.context
     p = prefs(ctx)
@@ -290,6 +297,13 @@ def poll():
         cancel("GitHub timed out. Try again later.")
         return
     if child.poll() is None:
+        try:
+            message=(path.parent/"progress.txt").read_text(encoding="utf8")
+            if message and message!=status:
+                status=message
+                redraw()
+        except OSError:
+            pass
         if download and path.exists():
             percent = min(.99,path.stat().st_size/latest["size"])
             redraw()
@@ -298,7 +312,9 @@ def poll():
     try:
         result = json.loads((path.parent/"result.json").read_text(encoding="utf8"))
         if "error" in result:
+            next_check = time.time()+900
             status = result["error"]
+            if available(ctx): status += " Previous release details retained."
             return
         latest = result["release"]
         status = "New update available" if available(ctx) else "Up to date"
@@ -310,11 +326,16 @@ def poll():
             else:
                 status = "Installation deferred. Finish active work and retry."
         else:
-            next_check = time.time()+86400
+            checked_at = time.time()
+            next_check = checked_at+int(p.check_interval)*60
             cache = config()/("checked-"+channel+".json")
-            cache.write_text(json.dumps({"next":next_check,"release":latest}),encoding="utf8")
-            if automatic and p.auto_install and available(ctx) and not blocked(True):
-                start(True,True)
+            cache.write_text(json.dumps({"next":next_check,"checked":time.time(),"release":latest}),encoding="utf8")
+            if automatic and p.auto_install and available(ctx):
+                if blocked(True):
+                    status="Update ready. Save your work and stop playback."
+                    next_check=time.time()+900
+                else:
+                    start(True,True)
     finally:
         if folder: folder.cleanup()
         redraw()
@@ -330,10 +351,10 @@ def tick():
             if channel!=p.channel:
                 restore_cache(p)
             if p.check_updates and online() and time.time()>=next_check:
-                next_check = time.time()+3600
+                next_check = time.time()+900
                 start(automatic=True)
     except Exception as exc:
-        next_check = time.time()+3600
+        next_check = time.time()+900
         cancel("Update check failed: "+str(exc)[:120])
     return .2 if task else 1.0
 
@@ -351,8 +372,9 @@ def panel(layout,context):
     row = box.column()
     row.enabled = not (task or pending)
     row.prop(p,"channel",text="Update Channel")
-    row.prop(p,"check_updates",text="Check every 24 hours")
+    row.prop(p,"check_updates",text="Automatic checks")
     if p.check_updates:
+        row.prop(p,"check_interval",text="Check interval")
         row.prop(p,"auto_install",text="Auto Install")
     if not online():
         box.label(text="Blender online access disabled",icon="INFO")

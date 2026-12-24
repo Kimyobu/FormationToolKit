@@ -1,6 +1,6 @@
 # Formation Toolkit
 
-**Formation Toolkit 4.2.11** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.11/FormationToolkit_4.2.11_Windows_x64.zip) · [Animation guide](ADVANCED.md)
+**Formation Toolkit 4.2.12** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.12/FormationToolkit_4.2.12_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 **ภาษาไทย** · [English](README.en.md)
 
@@ -16,10 +16,10 @@
 
 ## 12 Setting · ภาษาและการอัปเดต
 
-**ติดตั้งจาก 4.2.8** สำรองฉาก ปิด GroundView หยุดเล่น แล้วใช้ Update from ZIP เลือก ZIP ของ 4.2.11 ครั้งเดียว สำหรับรุ่นถัดไปเปิด **Formation → 12 Setting** เพื่ออัปเดตจาก GitHub
+**ติดตั้งจาก 4.2.8** สำรองฉาก ปิด GroundView หยุดเล่น แล้วใช้ Update from ZIP เลือก ZIP ของ 4.2.12 ครั้งเดียว สำหรับรุ่นถัดไปเปิด **Formation → 12 Setting** เพื่ออัปเดตจาก GitHub
 
 - เปิด Allow Online Access ใน Preferences ของ Blender สำหรับการตรวจผ่าน GitHub หรือใช้ Update from ZIP แบบออฟไลน์
-- ระบบตรวจทุก 24 ชั่วโมงเมื่อเปิด Blender อยู่ ใช้ Stable เป็นค่าเริ่มต้น เลือก Beta เพื่อรวมรุ่นทดลอง
+- ระบบตรวจทุก 1 ชั่วโมงเมื่อเปิด Blender อยู่ เลือก Check interval เป็น 15 นาที, 1, 6 หรือ 24 ชั่วโมงได้ หากเครือข่ายหลุด ระบบจะลองโหลดต่อในงานเดิมและตรวจ SHA-256 ก่อนติดตั้ง ใช้ Stable เป็นค่าเริ่มต้น เลือก Beta เพื่อรวมรุ่นทดลอง
 - กด Check for Updates → What's New → Download & Install เมื่อต้องการติดตั้งรุ่นใหม่ ระบบจะตรวจ SHA-256 และเวอร์ชัน Blender ก่อนติดตั้งพร้อม GroundView
 - Auto Install ปิดไว้ตอนเริ่มต้น ถ้าเปิด ระบบจะติดตั้งเมื่อพบรุ่นใหม่ระหว่างตรวจอัตโนมัติในฉากที่ไม่มีการแก้ไขค้างอยู่และไม่มีงานของ Toolkit ทำงาน
 - Roll Back จะปรากฏเมื่อระบบใหม่นี้เคยสำรองรุ่นก่อนหน้าแล้ว ใช้คืนได้หนึ่งรุ่น การติดตั้งจาก 4.2.8 ผ่านตัวอัปเดตเก่ายังไม่สร้างสำเนานี้
@@ -62,7 +62,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ## การติดตั้งบน Windows 64 บิต
 
-ใช้ **Blender 5.3** ติดตั้ง RCSA EDU ก่อน แล้วติดตั้ง Formation Toolkit 4.2.11 จากลิงก์ด้านล่าง เก็บไฟล์ทั้งสองเป็น ZIP
+ใช้ **Blender 5.3** ติดตั้ง RCSA EDU ก่อน แล้วติดตั้ง Formation Toolkit 4.2.12 จากลิงก์ด้านล่าง เก็บไฟล์ทั้งสองเป็น ZIP
 
 ### 1. ติดตั้ง Blender
 
@@ -78,7 +78,7 @@ Formation Toolkit เป็นโครงการอิสระที่ท�
 
 ### 3. ติดตั้ง Formation Toolkit
 
-1. ดาวน์โหลด [FormationToolkit_4.2.11_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.11/FormationToolkit_4.2.11_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
+1. ดาวน์โหลด [FormationToolkit_4.2.12_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.12/FormationToolkit_4.2.12_Windows_x64.zip) ซึ่งรวม GroundView ไว้แล้ว
 2. กลับไปที่ **Edit → Preferences → Add-ons → เมนูลูกศรลง → Install from Disk…** เลือก ZIP ของ Toolkit แล้วกดยืนยัน
 3. ค้นหา **RCSA Formation Toolkit** แล้วตรวจว่าเปิดใช้งานอยู่ ปิด Preferences แล้วเปิดแถบด้านขวาของ **3D Viewport** หากเห็นแท็บ **Formation** ควบคู่กับ **RCSA Tool** ก็พร้อมเริ่มใช้งาน
 
