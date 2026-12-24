@@ -123,6 +123,7 @@ Cancel Download|ยกเลิกการดาวน์โหลด
 Roll Back|ย้อนกลับรุ่นก่อน
 What's New|มีอะไรใหม่
 Update Channel|ช่องทางอัปเดต
+Network Diagnostics|การเชื่อมต่อล่าสุด
 Automatic checks|ตรวจรุ่นอัตโนมัติ
 Check interval|ความถี่ในการตรวจ
 Auto Install|ติดตั้งอัตโนมัติ

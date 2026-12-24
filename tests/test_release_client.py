@@ -41,13 +41,44 @@ class Updates(unittest.TestCase):
         self.info=client.choose_release([row("v4.2.11")],"STABLE")
         self.enterContext(patch.object(client.time,"sleep"))
 
-    def test_stable_fallback(self):
-        with patch.object(client,"metadata",side_effect=[TimeoutError(),self.info]) as read:
+    @patch.object(client,"curl_metadata",side_effect=TimeoutError())
+    def test_stable_fallback(self,curl):
+        with patch.object(client,"metadata",side_effect=[TimeoutError(),(self.info,None)]) as read:
             self.assertEqual(client.fetch("STABLE"),self.info)
             self.assertEqual(read.call_args.args,(client.MANIFEST,))
         with patch.object(client,"metadata",side_effect=TimeoutError()) as read:
             with self.assertRaises(TimeoutError): client.fetch("BETA")
             self.assertEqual(read.call_count,4)
+
+    def test_etag(self):
+        prior=dict(self.info,etag='"abc"')
+        error=client.urllib.error.HTTPError(client.API,304,"unchanged",{},None)
+        with patch.object(client,"metadata",side_effect=error) as read:
+            self.assertEqual(client.fetch("STABLE",cached=prior),prior)
+            read.assert_called_once_with(client.API+"/latest",prior["etag"])
+
+    def test_curl(self):
+        release=row("v4.2.11")
+        release["assets"][0]["id"]=123
+        with patch.object(client,"metadata",side_effect=TimeoutError()), patch.object(
+                client,"curl_metadata",return_value=(release,None)):
+            self.assertEqual(client.fetch("STABLE"),dict(self.info,asset_id=123))
+
+    def test_asset(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(client,"request",
+                side_effect=[TimeoutError(),io.BytesIO(b"zip")]) as read:
+            client.download(dict(self.info,asset_id=123),Path(tmp)/"package.zip")
+            read.assert_called_with(client.API+"/assets/123")
+
+    def test_curl_redirect(self):
+        with patch.object(client,"system_curl",return_value="curl.exe"), patch.object(
+                client.subprocess,"CREATE_NO_WINDOW",0,create=True), patch.object(
+                client.subprocess,"run") as run:
+            run.return_value.returncode=0
+            run.return_value.stdout=b"302 https://example.org/wrong.zip"
+            with self.assertRaises(ValueError):
+                client.curl_zip(self.info["url"],Path("unused"),3)
+            self.assertEqual(run.call_count,1)
 
     def test_resume(self):
         for mode in ("partial","restart","bad range"):

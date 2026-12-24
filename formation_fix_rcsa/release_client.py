@@ -1,5 +1,8 @@
 """Isolated network worker. No Blender imports, credentials or scene data."""
 import hashlib
+import os
+import subprocess
+import tempfile
 import http.client
 import time
 import ssl
@@ -39,9 +42,10 @@ class GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 
-def request(url,offset=0):
+def request(url,offset=0,etag=None):
     check_url(url)
-    req = urllib.request.Request(url,headers={"User-Agent":"FormationToolkit-Updater","Accept":"application/vnd.github+json" if url.startswith(API) else "application/octet-stream"})
+    req = urllib.request.Request(url,headers={"User-Agent":"FormationToolkit-Updater","Accept":"application/vnd.github+json" if url.startswith(API) and "/assets/" not in url else "application/octet-stream"})
+    if etag: req.add_header("If-None-Match",etag)
     if offset: req.add_header("Range",f"bytes={offset}-")
     return urllib.request.build_opener(GitHubRedirect()).open(req,timeout=10 if url.startswith(API) else 18)
 
@@ -73,7 +77,10 @@ def choose_release(rows,channel):
         raise ValueError("Missing GitHub digest or unexpected asset URL")
     if not 0<asset["size"]<=LIMIT:
         raise ValueError("Unsupported download size")
-    return dict(tag=tag,url=url,size=asset["size"],sha=digest[7:],notes=(row.get("body") or "")[:5000])
+    info = dict(tag=tag,url=url,size=asset["size"],sha=digest[7:],notes=(row.get("body") or "")[:5000])
+    if type(asset.get("id")) is int and asset["id"]>0:
+        info["asset_id"]=asset["id"]
+    return info
 
 
 MANIFEST = f"https://github.com/{REPO}/releases/latest/download/FormationToolkit-update.json"
@@ -89,9 +96,13 @@ def validate_release(info,channel):
         raise ValueError("Pre-release on stable channel")
     filename = info["url"].rsplit("/",1)[-1]
     row = {"tag_name":tag,"body":info.get("notes",""),"assets":[{
-        "state":"uploaded","name":filename,"size":info["size"],
+        "id":info.get("asset_id"),"state":"uploaded","name":filename,"size":info["size"],
         "browser_download_url":info["url"],"digest":"sha256:"+info["sha"]}]}
-    return choose_release([row],channel)
+    validated=choose_release([row],channel)
+    tag_header=info.get("etag")
+    if isinstance(tag_header,str) and re.fullmatch(r'(?:W/)?"[a-zA-Z0-9._:-]{1,160}"',tag_header):
+        validated["etag"]=tag_header
+    return validated
 
 
 def transient(exc):
@@ -118,34 +129,107 @@ def retry(operation,progress):
             time.sleep(max(delay,2**attempt)+random.random())
 
 
-def metadata(url):
-    with request(url) as res:
+def explain(exc):
+    if isinstance(exc,urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    reason=getattr(exc,"reason",exc)
+    if isinstance(reason,ssl.SSLError): return "TLS verification failed"
+    if isinstance(reason,TimeoutError): return "timeout"
+    return type(reason).__name__
+
+
+def metadata(url,etag=None):
+    with request(url,etag=etag) as res:
         raw=res.read(4*1024**2+1)
+        header=res.headers.get("ETag")
     if len(raw)>4*1024**2: raise ValueError("Release response too large")
-    return json.loads(raw)
+    return json.loads(raw),header
 
 
-def fetch(channel,progress=lambda message:None):
+def curl_metadata(url):
+    # Fixed Windows binary and API endpoint only. Never follow unchecked redirects.
+    exe=system_curl()
+    if not exe: raise ConnectionError("curl unavailable")
+    with tempfile.TemporaryDirectory() as tmp:
+        dest=Path(tmp)/"response.json"
+        result=subprocess.run([str(exe),"-q","-s","--connect-timeout","5","--max-time","12",
+            "--max-filesize","4194304","-H","Accept: application/vnd.github+json",
+            "-A","FormationToolkit-Updater","-o",str(dest),"-w","%{http_code}",url],
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode in (60,77): raise ValueError("curl TLS verification failed")
+        if result.returncode or result.stdout!=b"200": raise ConnectionError("curl failed")
+        if dest.stat().st_size>4194304: raise ValueError("Release response too large")
+        return json.loads(dest.read_bytes()),None
+
+
+def fetch(channel,progress=lambda message:None,cached=None):
+    stable=channel=="STABLE"
+    url=API+("/latest" if stable else "?per_page=100")
+    prior=validate_release(cached,channel) if cached else {}
     def attempt(index):
-        progress(f"Checking GitHub ({index+1}/4)")
+        progress(f"GitHub API ({index+1}/4)")
         try:
-            return choose_release(metadata(API+"?per_page=100"),channel)
+            rows,etag=metadata(url,prior.get("etag"))
         except Exception as exc:
-            if channel!="STABLE" or not transient(exc): raise
-            progress("Checking backup release information")
+            if isinstance(exc,urllib.error.HTTPError) and exc.code==304 and prior.get("etag"):
+                progress("HTTP 304 - unchanged")
+                return prior
+            if not transient(exc): raise
+            progress("API: "+explain(exc))
             try:
-                return validate_release(metadata(MANIFEST),channel)
-            except urllib.error.HTTPError as fallback:
-                if fallback.code!=404: raise
-                raise exc
+                if isinstance(exc,urllib.error.HTTPError): raise exc
+                progress("Trying Windows curl")
+                rows,etag=curl_metadata(url)
+            except Exception as secondary:
+                if not stable or not transient(secondary): raise
+                progress("Checking GitHub JSON backup")
+                try:
+                    manifest,_=metadata(MANIFEST)
+                    return validate_release(manifest,channel)
+                except urllib.error.HTTPError as fallback:
+                    if fallback.code!=404: raise
+                    raise exc
+        result=choose_release([rows] if stable else rows,channel)
+        if etag: result["etag"]=etag
+        return validate_release(result,channel)
     return retry(attempt,progress)
+
+
+def system_curl():
+    exe=Path(os.environ.get("SystemRoot","C:/Windows"))/"System32"/"curl.exe"
+    return exe if os.name=="nt" and exe.is_file() else None
+
+
+def curl_zip(url,path,size):
+    # Check every redirect before opening it. No user curl config or credentials.
+    for _ in range(5):
+        check_url(url)
+        result=subprocess.run([str(system_curl()),"-q","-g","-s","--connect-timeout","6",
+            "--max-time","90","--max-filesize",str(size),"-H","Accept: application/octet-stream",
+            "-A","FormationToolkit-Updater","-o",str(path),"-w","%{http_code} %{redirect_url}",url],
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode in (60,77): raise ValueError("curl TLS verification failed")
+        if result.returncode: raise ConnectionError("curl transfer interrupted")
+        code,_,location=result.stdout.decode().partition(" ")
+        if code=="200":
+            if path.stat().st_size!=size: raise ConnectionError("Incomplete curl transfer")
+            return
+        if code not in ("301","302","303","307","308"):
+            raise ConnectionError("curl HTTP "+code)
+        url=location
+    raise ValueError("Too many redirects")
 
 
 def download(info,path,progress=lambda message:None):
     def attempt(index):
         offset=path.stat().st_size if path.exists() else 0
-        progress(f"Downloading Toolkit ({index+1}/4)")
-        with (request(info["url"],offset) if offset else request(info["url"])) as res:
+        use_api=index%2 and info.get("asset_id")
+        url=API+"/assets/"+str(info["asset_id"]) if use_api else info["url"]
+        progress(("Asset API" if use_api else "Release ZIP")+f" ({index+1}/4)")
+        if index>=2 and not offset and system_curl():
+            progress("Trying Windows curl ZIP")
+            return curl_zip(url,path,info["size"])
+        with (request(url,offset) if offset else request(url)) as res:
             partial=getattr(res,"status",200)==206
             if partial:
                 expected=f"bytes {offset}-{info['size']-1}/{info['size']}"
@@ -169,7 +253,9 @@ def download(info,path,progress=lambda message:None):
 
 def worker(directory,channel,tag="",expected=""):
     folder=Path(directory)
+    trace=[]
     def progress(message):
+        trace.append(message)
         (folder/"progress.txt").write_text(message,encoding="utf8")
     try:
         if tag:
@@ -178,13 +264,15 @@ def worker(directory,channel,tag="",expected=""):
                 raise ValueError("Release changed. Check again.")
             download(info,folder/"package.zip",progress)
         else:
-            info=fetch(channel,progress)
+            cache=folder/"prior.json"
+            info=fetch(channel,progress,json.loads(cache.read_text()) if cache.exists() else None)
         result={"release":info}
     except urllib.error.HTTPError as exc:
         result={"error":f"GitHub HTTP {exc.code}. Try later or use Update from ZIP."}
     except Exception as exc:
         result={"error":str(exc)[:200] if isinstance(exc,ValueError) else
-                "GitHub connection failed. Retry or use Update from ZIP."}
+                "GitHub: "+explain(exc)+". Retry or use Update from ZIP."}
+    result["trace"]=trace[-8:]
     (folder/"result.json").write_text(json.dumps(result),encoding="utf8")
 
 

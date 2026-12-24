@@ -1,10 +1,10 @@
-# Formation Toolkit 4.2.12
+# Formation Toolkit 4.2.13
 
 Back up the scene before updating. Use the Windows x64 add-on ZIP with Update from ZIP or Blender's Install from Disk. Enable RCSA EDU first.
 
 ## 12 Setting
 
-Stable and Beta use the most recent 100 public GitHub releases, ordered by numeric version. Publish one Windows x64 ZIP named FormationToolkit_4.2.12_Windows_x64.zip for v4.2.12, substituting the matching version for subsequent builds. For beta releases use tags such as v4.3.0-beta.1 and the matching 4.3.0 version tuple. A release needs a GitHub SHA-256 digest. For Stable, attach the generated FormationToolkit-update.json alongside its exact ZIP before publishing as Latest. It supplies the size, URL and SHA-256 during transient API failures. The worker validates the selected metadata locally and downloads directly. A partial download can resume within the same job. Saved release details expire after 24 hours.
+Stable uses GitHub Latest with ETag revalidation. Beta compares the most recent 100 public releases. On transport failure, the worker tries Windows system curl for API metadata. Stable also supports a JSON backup. When GitHub supplies an asset ID, ZIP retries alternate between the release URL and the asset API. Publish one Windows x64 ZIP named FormationToolkit_4.2.13_Windows_x64.zip for v4.2.13, substituting the matching version for subsequent builds. For beta releases use tags such as v4.3.0-beta.1 and the matching 4.3.0 version tuple. A release needs a GitHub SHA-256 digest. For Stable, attach the generated FormationToolkit-update.json alongside its exact ZIP before publishing as Latest. It supplies the size, URL and SHA-256 during transient API failures. The worker validates the selected metadata locally and downloads directly. A partial download can resume within the same job. Saved release details expire after 24 hours.
 
 The startup check respects Blender online access and skips background rendering sessions. Automatic installation only runs on an automatic check in a clean Object Mode session. Close GroundView before updating. Roll Back disables auto-install. One previous ZIP is kept under the Blender config directory in formation_toolkit.
 
@@ -23,7 +23,7 @@ Extra FX offers seven patterns. Aurora, Rainbow and Comet support Move Axis. Use
 * Pre-position groups. Generate Crossfade writes linear RCSA object color keys from source base color to black and target black to base color. It replaces endpoint colors and refuses interior LED keys. Check the adjacent animation too. No position keys are changed. LED effects baked later may replace these keys.
 
 
-For an upgrade from 3.7.0, use Install from Disk with the 4.2.12 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.2.12. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
+For an upgrade from 3.7.0, use Install from Disk with the 4.2.13 ZIP and restart Blender, or run Update from ZIP twice, first with the 3.7.1 bridge and then with 4.2.13. Build the bridge with python bridge.py followed by the path to the trusted 3.7.0 release ZIP. The legacy updater rejects the new worker modules. Save a backup before updating.
 
 ## Smart 3D Fix Timeline
 

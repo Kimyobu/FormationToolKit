@@ -1,5 +1,6 @@
 """Install a trusted Toolkit ZIP after Blender returns from the file selector."""
 import ast
+import os
 from functools import lru_cache
 import hashlib
 import json
@@ -165,6 +166,7 @@ pending = None
 latest = None
 channel = None
 checked_at = 0.0
+network_trace = []
 status = ""
 notes = False
 percent = 0.0
@@ -258,6 +260,8 @@ def start(download=False,automatic=False):
         args.extend([latest["tag"],latest["sha"]])
     else:
         notes = False
+        if latest and 0<=time.time()-checked_at<=86400:
+            (Path(folder.name)/"prior.json").write_text(json.dumps(latest),encoding="utf8")
     try:
         child = subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -276,7 +280,16 @@ def cancel(reason="Canceled"):
     if task:
         child,folder,*_ = task
         if child.poll() is None:
-            child.kill()
+            # Stop the worker's curl child before removing its temporary ZIP.
+            if os.name=="nt":
+                kill=Path(os.environ.get("SystemRoot","C:/Windows"))/"System32"/"taskkill.exe"
+                try:
+                    subprocess.run([str(kill),"/PID",str(child.pid),"/T","/F"],timeout=2,
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                        creationflags=subprocess.CREATE_NO_WINDOW)
+                except (OSError,subprocess.TimeoutExpired):
+                    pass
+            if child.poll() is None: child.kill()
             child.wait()
         task = None
         folder.cleanup()
@@ -311,6 +324,7 @@ def poll():
     task = None
     try:
         result = json.loads((path.parent/"result.json").read_text(encoding="utf8"))
+        network_trace[:] = result.get("trace",[])
         if "error" in result:
             next_check = time.time()+900
             status = result["error"]
@@ -384,6 +398,12 @@ def panel(layout,context):
     if status and (not latest or selected):
         for line in textwrap.wrap(status,34):
             box.label(text=line)
+    if network_trace:
+        details,body=layout.panel("formation_network_trace",default_closed=True)
+        details.label(text=layout.translate("Network Diagnostics") if hasattr(layout,"translate") else "Network Diagnostics",icon="INFO")
+        if body:
+            for message in network_trace:
+                for line in textwrap.wrap(message,34): body.label(text=line)
     def button(parent,action,text,icon):
         parent.operator("formation_fix.github_update",text=text,icon=icon).action=action
     if task:
