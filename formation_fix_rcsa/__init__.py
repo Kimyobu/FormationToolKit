@@ -1353,7 +1353,8 @@ class FORMATION_OT_game(jobs.Job,bpy.types.Operator):
         import subprocess
         import tempfile
         from pathlib import Path
-        from .groundview import export_steps
+        import sys
+        from .groundview import export_steps, LAUNCHER
 
         bundled = Path(__file__).resolve().parent / "GroundView.exe"
         exe = Path(os.environ.get("GROUNDVIEW_EXE") or bundled)
@@ -1364,21 +1365,37 @@ class FORMATION_OT_game(jobs.Job,bpy.types.Operator):
         folder = tempfile.TemporaryDirectory(prefix="GroundView-")
         try:
             path = Path(folder.name) / "preview.json"
-            yield from export_steps(scene, path)
-            yield "Opening GroundView", 1.0
-            player = subprocess.Popen([str(exe), "--", "--preview", str(path)], cwd=exe.parent)
+            for title, fraction in export_steps(scene, path):
+                yield title, fraction * .97
+            yield "Starting GroundView", .99
+            python = Path(sys.prefix)/"bin"/"python.exe"
+            player = subprocess.Popen(
+                [str(python), "-I", "-c", LAUNCHER, str(exe.resolve()), str(path)],
+                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except BaseException:
             folder.cleanup()
             raise
 
+        starting = "Starting GroundView in background"
+        marker = path.with_suffix(".started")
+
         def cleanup():
-            if player.poll() is None:
-                return 5.0
+            code = player.poll()
+            launched = marker.exists()
+            wm = bpy.context.window_manager
+            if getattr(wm,"formation_status","")==starting and (launched or code is not None):
+                wm.formation_status = "GroundView launched" if launched else "GroundView failed to start. Check the executable."
+                for window in wm.windows:
+                    for area in window.screen.areas:
+                        if area.type=="VIEW_3D": area.tag_redraw()
+            if code is None:
+                return 5.0 if launched else .2
             folder.cleanup()
             return None
 
-        bpy.app.timers.register(cleanup, first_interval=5.0, persistent=True)
-        return "GroundView opened"
+        bpy.app.timers.register(cleanup, first_interval=.2, persistent=True)
+        return starting
 
 
 class FORMATION_PT_main(bpy.types.Panel):

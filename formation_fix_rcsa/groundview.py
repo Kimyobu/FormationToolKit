@@ -135,3 +135,15 @@ def export_steps(scene, path):
     finally:
         temporary_path.unlink(missing_ok=True)
         scene.frame_set(original, subframe=subframe)
+
+# Isolate Windows executable startup latency from Blender's UI.
+LAUNCHER = """
+from pathlib import Path
+import subprocess, sys
+exe, preview = map(Path, sys.argv[1:])
+game = subprocess.Popen([str(exe), "--", "--preview", str(preview)], cwd=exe.parent)
+try:
+    preview.with_suffix(".started").touch()
+finally:
+    game.wait()
+"""

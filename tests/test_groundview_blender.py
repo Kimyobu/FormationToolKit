@@ -30,6 +30,12 @@ with tempfile.TemporaryDirectory() as folder:
         payload=Path(launch.call_args.args[0][-1])
         assert len(json.loads(payload.read_text())["frames"])==10
         assert s.frame_current_final==7.5
+        assert launch.call_args.args[0][2]=="-c"
+        launch.return_value.poll.return_value=None
+        assert timer.call_args.args[0]()==.2 and payload.exists()
+        payload.with_suffix(".started").touch()
+        assert timer.call_args.args[0]()==5.0 and payload.exists()
+        launch.return_value.poll.return_value=0
         timer.call_args.args[0]()
         assert not payload.exists()
 print("PASS export, cancel, cleanup, launch and frame restoration")
