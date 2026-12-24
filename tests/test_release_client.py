@@ -50,6 +50,56 @@ class Updates(unittest.TestCase):
             with self.assertRaises(TimeoutError): client.fetch("BETA")
             self.assertEqual(read.call_count,4)
 
+    def test_fast_python_skips_curl(self):
+        with patch.object(client,"metadata",return_value=(row("v4.2.11"),None)), patch.object(
+                client,"curl_metadata") as curl:
+            self.assertEqual(client.fetch("STABLE"),self.info)
+            curl.assert_not_called()
+
+    def test_hedge_delay_and_curl_win(self):
+        gate=client.threading.Event()
+        starts=[]
+        def slow(*args):
+            gate.wait(6)
+            return row("v4.2.10"),None
+        def fast(url,stop):
+            starts.append(client.time.monotonic()-start)
+            return row("v4.2.11"),None
+        try:
+            with patch.object(client,"metadata",side_effect=slow), patch.object(
+                    client,"curl_metadata",side_effect=fast):
+                start=client.time.monotonic()
+                self.assertEqual(client.fetch("STABLE"),self.info)
+                self.assertGreaterEqual(starts[0],2)
+                self.assertLess(client.time.monotonic()-start,5)
+        finally:
+            gate.set()
+
+    def test_python_can_win_after_hedge(self):
+        gate=client.threading.Event()
+        def python(*args):
+            gate.wait(3)
+            return row("v4.2.11"),None
+        def curl(url,stop):
+            gate.set()
+            stop.wait(3)
+            raise ConnectionError()
+        with patch.object(client,"HEDGE_SECONDS",.01),patch.object(client,"metadata",side_effect=python),patch.object(
+                client,"curl_metadata",side_effect=curl):
+            self.assertEqual(client.fetch("STABLE"),self.info)
+
+    def test_invalid_curl_ignored(self):
+        gate=client.threading.Event()
+        def python(*args):
+            gate.wait(3)
+            return row("v4.2.11"),None
+        def curl(url,stop):
+            gate.set()
+            return {"tag_name":"v9.9.9","assets":[]},None
+        with patch.object(client,"HEDGE_SECONDS",.01),patch.object(client,"metadata",side_effect=python),patch.object(
+                client,"curl_metadata",side_effect=curl):
+            self.assertEqual(client.fetch("STABLE"),self.info)
+
     def test_etag(self):
         prior=dict(self.info,etag='"abc"')
         error=client.urllib.error.HTTPError(client.API,304,"unchanged",{},None)

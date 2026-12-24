@@ -1,4 +1,45 @@
-# ผลทดสอบ Auto Update 4.2.13
+# ทดสอบก่อนเผยแพร่ 4.2.13 หลังเพิ่ม curl เมื่อรอครบ 2 วินาที
+
+ทดสอบ Stable ด้วย Python ของ Blender 5.3 บน Windows สลับลำดับรุ่นในแต่ละรอบ ตรวจพบ v4.2.12 บน GitHub ทั้ง 12 ครั้ง เวลาด้านล่างรวมการตรวจข้อมูลรุ่นและการลองใหม่ ไม่รวมดาวน์โหลด ZIP และติดตั้ง
+
+| รอบ | 4.2.12 (วินาที) | 4.2.13 (วินาที) | ผลที่ใช้ใน 4.2.13 |
+|---|---:|---:|---|
+| 1 | 0.63 | 0.47 | Python |
+| 2 | 0.54 | 0.18 | HTTP 304 |
+| 3 | 0.22 | 0.19 | HTTP 304 |
+| 4 | 0.23 | 2.29 | curl |
+| 5 | 0.23 | 0.48 | Python |
+| 6 | 0.26 | 2.26 | curl |
+| เฉลี่ย | 0.35 | 0.98 | |
+
+ทั้งสองรุ่นผ่าน 6/6 ครั้ง รุ่นเดิมเร็วกว่าเฉลี่ยในรอบนี้ ระยะเวลาขึ้นกับเครือข่าย การเรียกเหลื่อมกันอาจใช้โควตา API สองครั้งต่อการตรวจหนึ่งครั้ง
+
+## จำลอง Python หมดเวลาหลัง 10 วินาที
+
+กำหนดให้ช่องทางสำรองตอบใน 0.25 วินาทีเท่ากัน 4.2.12 รอแล้วใช้ JSON สำรองรวม 10.250 วินาที ส่วน 4.2.13 เริ่ม curl หลัง 2 วินาทีรวม 2.266 วินาที ลดเวลารอประมาณ 78% เฉพาะกรณีจำลองนี้ รันซ้ำด้วย python tests/bench_slow_api.py หลังสร้างแพ็กเกจ และ python tests/bench_updater.py --live สำหรับเครือข่ายจริง
+
+```
+normal downloaded downloaded
+api down downloaded downloaded
+urllib down blocked downloaded
+github.com down blocked downloaded
+bad digest blocked blocked
+1 v4212 0.63 v4.2.12 ['Checking GitHub (1/4)']
+1 release_client 0.47 v4.2.12 ['GitHub API (1/4)', 'Python verified']
+2 release_client 0.18 v4.2.12 ['GitHub API (1/4)', 'HTTP 304 verified']
+2 v4212 0.54 v4.2.12 ['Checking GitHub (1/4)']
+3 v4212 0.22 v4.2.12 ['Checking GitHub (1/4)']
+3 release_client 0.19 v4.2.12 ['GitHub API (1/4)', 'HTTP 304 verified']
+4 release_client 2.29 v4.2.12 ['GitHub API (1/4)', 'Starting curl after 2s', 'curl verified']
+4 v4212 0.23 v4.2.12 ['Checking GitHub (1/4)']
+5 v4212 0.23 v4.2.12 ['Checking GitHub (1/4)']
+5 release_client 0.48 v4.2.12 ['GitHub API (1/4)', 'Python verified']
+6 release_client 2.26 v4.2.12 ['GitHub API (1/4)', 'Starting curl after 2s', 'curl verified']
+6 v4212 0.26 v4.2.12 ['Checking GitHub (1/4)']
+```
+
+## ผลรอบก่อนปรับเวลาเริ่ม curl
+
 
 ทดสอบกับ Python ของ Blender 5.3 บน Windows โดยสลับลำดับรุ่นในแต่ละรอบ ใช้ Stable ตรวจ GitHub ที่มี v4.2.12 เป็น Latest รวมเวลารอลองใหม่ การจับเวลาใช้เฉพาะส่วนตรวจรุ่น ไม่รวมติดตั้ง ตัวทดสอบใช้ข้อมูลรุ่นก่อนหน้าระหว่างรอบสำหรับ ETag ใน 4.2.13
 

@@ -1,5 +1,7 @@
 """Isolated network worker. No Blender imports, credentials or scene data."""
 import hashlib
+import queue
+import threading
 import os
 import subprocess
 import tempfile
@@ -146,18 +148,27 @@ def metadata(url,etag=None):
     return json.loads(raw),header
 
 
-def curl_metadata(url):
+HEDGE_SECONDS=2.0
+
+def curl_metadata(url,stop):
     # Fixed Windows binary and API endpoint only. Never follow unchecked redirects.
     exe=system_curl()
     if not exe: raise ConnectionError("curl unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         dest=Path(tmp)/"response.json"
-        result=subprocess.run([str(exe),"-q","-s","--connect-timeout","5","--max-time","12",
+        result=subprocess.Popen([str(exe),"-q","-s","--connect-timeout","5","--max-time","12",
             "--max-filesize","4194304","-H","Accept: application/vnd.github+json",
             "-A","FormationToolkit-Updater","-o",str(dest),"-w","%{http_code}",url],
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        with result:
+            while result.poll() is None:
+                if stop.wait(.025):
+                    result.kill()
+                    result.wait()
+                    raise ConnectionError("Superseded")
+            status=result.stdout.read()
         if result.returncode in (60,77): raise ValueError("curl TLS verification failed")
-        if result.returncode or result.stdout!=b"200": raise ConnectionError("curl failed")
+        if result.returncode or status!=b"200": raise ConnectionError("curl failed")
         if dest.stat().st_size>4194304: raise ValueError("Release response too large")
         return json.loads(dest.read_bytes()),None
 
@@ -168,30 +179,64 @@ def fetch(channel,progress=lambda message:None,cached=None):
     prior=validate_release(cached,channel) if cached else {}
     def attempt(index):
         progress(f"GitHub API ({index+1}/4)")
-        try:
-            rows,etag=metadata(url,prior.get("etag"))
-        except Exception as exc:
-            if isinstance(exc,urllib.error.HTTPError) and exc.code==304 and prior.get("etag"):
-                progress("HTTP 304 - unchanged")
-                return prior
-            if not transient(exc): raise
-            progress("API: "+explain(exc))
+        results=queue.Queue()
+        stop=threading.Event()
+
+        def probe(source):
             try:
-                if isinstance(exc,urllib.error.HTTPError): raise exc
-                progress("Trying Windows curl")
-                rows,etag=curl_metadata(url)
-            except Exception as secondary:
-                if not stable or not transient(secondary): raise
-                progress("Checking GitHub JSON backup")
-                try:
-                    manifest,_=metadata(MANIFEST)
-                    return validate_release(manifest,channel)
-                except urllib.error.HTTPError as fallback:
-                    if fallback.code!=404: raise
-                    raise exc
-        result=choose_release([rows] if stable else rows,channel)
-        if etag: result["etag"]=etag
-        return validate_release(result,channel)
+                rows,etag=(metadata(url,prior.get("etag")) if source=="Python"
+                           else curl_metadata(url,stop))
+                result=choose_release([rows] if stable else rows,channel)
+                if etag: result["etag"]=etag
+                results.put((source,validate_release(result,channel),None))
+            except Exception as exc:
+                if (source=="Python" and isinstance(exc,urllib.error.HTTPError)
+                        and exc.code==304 and prior.get("etag")):
+                    results.put(("HTTP 304",prior,None))
+                else:
+                    results.put((source,None,exc))
+
+        # The isolated worker exits without waiting for a slow urllib socket.
+        threading.Thread(target=probe,args=("Python",),daemon=True).start()
+        curl=None
+        errors=[]
+        try:
+            try:
+                first=results.get(timeout=HEDGE_SECONDS)
+            except queue.Empty:
+                first=None
+            if first:
+                source,value,error=first
+                if value:
+                    progress(source+" verified")
+                    return value
+                if not transient(error): raise error
+                errors.append(error)
+                progress("API: "+explain(error))
+            if not errors or not isinstance(errors[0],urllib.error.HTTPError):
+                progress("Starting curl after 2s" if not first else "Trying Windows curl")
+                curl=threading.Thread(target=probe,args=("curl",))
+                curl.start()
+                while len(errors)<2:
+                    source,value,error=results.get()
+                    if value:
+                        progress(source+" verified")
+                        return value
+                    progress(source+": "+explain(error))
+                    errors.append(error)
+        finally:
+            stop.set()
+            if curl: curl.join()
+        for error in errors:
+            if not transient(error): raise error
+        if not stable: raise errors[0]
+        progress("Checking GitHub JSON backup")
+        try:
+            manifest,_=metadata(MANIFEST)
+            return validate_release(manifest,channel)
+        except urllib.error.HTTPError as fallback:
+            if fallback.code!=404: raise
+            raise errors[0]
     return retry(attempt,progress)
 
 
