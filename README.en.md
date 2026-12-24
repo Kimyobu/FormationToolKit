@@ -1,4 +1,4 @@
-# Formation Toolkit · v4.2.13
+# Formation Toolkit · Source v4.2.14
 
 [ภาษาไทย](README.md) · **English**　|　Blender 5.3 · Windows x64
 
@@ -60,6 +60,8 @@ GroundView updates with the Toolkit. Manage RCSA EDU separately.
 
 <a id="motions"></a>
 ### 2.4 Upgrade from a version without MOTIONS or recover a failed install
+
+The 4.2.14 source refreshes Toolkit submodules when Blender reloads the package after an in-place installation. If it still fails to start, follow the steps below.
 
 If installing over an older release produces this error, remove the Toolkit and **close all Blender windows before reinstalling**. This sequence resolved the reported issue.
 

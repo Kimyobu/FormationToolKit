@@ -1,7 +1,7 @@
 bl_info = {
     "name": "RCSA Formation Toolkit",
     "author": "Codex",
-    "version": (4, 2, 13),
+    "version": (4, 2, 14),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > Formation",
     "description": "Reshape selected RCSA drones and key their positions on the current frame",
@@ -9,7 +9,31 @@ bl_info = {
 }
 import bpy, math
 import numpy as np
+
+
+def _refresh_toolkit_modules():
+    """Install from Disk can reload the package while retaining older children."""
+    import importlib
+    import sys
+    from types import ModuleType
+
+    prefix = __name__ + "."
+    # importlib.reload retains the package dictionary, including aliases like
+    # language -> selection. These can outlive their sys.modules entries.
+    for attr, value in tuple(globals().items()):
+        if isinstance(value, ModuleType) and value.__name__.startswith(prefix):
+            globals().pop(attr, None)
+    for key in tuple(sys.modules):
+        if key.startswith(prefix):
+            sys.modules.pop(key, None)
+    importlib.invalidate_caches()
+
+
+_refresh_toolkit_modules()
 from . import selection, timeline
+if not hasattr(selection, "MOTIONS"):
+    raise ImportError(f"Incomplete Formation Toolkit installation: {selection.__file__}. "
+                      "Remove the old add-on, restart Blender and install the full Windows x64 ZIP.")
 
 from . import jobs
 from .boundary import FlightBox
@@ -1400,7 +1424,7 @@ class FORMATION_OT_game(jobs.Job,bpy.types.Operator):
 
 class FORMATION_PT_main(bpy.types.Panel):
     bl_idname="FORMATION_PT_main"
-    bl_label="Formation Toolkit  4.2.13"
+    bl_label="Formation Toolkit  4.2.14"
     bl_space_type='VIEW_3D'
     bl_region_type='UI'
     bl_category='Formation'
