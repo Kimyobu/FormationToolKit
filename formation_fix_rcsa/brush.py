@@ -17,7 +17,8 @@ AXES = {'XZ':(0,2,1),'XY':(0,1,2),'YZ':(1,2,0)}
 class BrushSettings(bpy.types.PropertyGroup):
     mode: EnumProperty(default='LIVE',items=[('HOLD','Hold','Preview strokes before creating drones'),('LIVE','Live','Add new drones as you draw')])
     kind: EnumProperty(items=[(k,k.title(),'') for k in ('FREEHAND','LINE','POLYLINE','BEZIER','DOT','ERASER')])
-    plane: EnumProperty(items=[(k,k,'') for k in AXES])
+    plane: EnumProperty(items=[(k,k,'') for k in AXES]+[('VIEW','View','Face the viewport')],default='VIEW')
+    brush_center: bpy.props.FloatVectorProperty(name="Center",size=3,subtype='XYZ',default=(0,0,25))
     depth: FloatProperty(default=0,precision=2)
     stabilizer: FloatProperty(min=0,max=.95,default=.35,subtype='FACTOR')
     smooth: FloatProperty(min=0,max=1,default=.3,subtype='FACTOR')
@@ -90,18 +91,30 @@ def points_in(scene):
     c=folder(scene)
     return [tuple(o.matrix_world.translation) for o in c.all_objects] if c else []
 
-def reflected(p,axis,center):
-    q=list(p)
-    q[axis]=2*center-q[axis]
-    return tuple(q)
+def drawing_basis(rv,b):
+    if b.plane=='VIEW':
+        right,up,normal=(rv.view_rotation @ Vector(v) for v in ((1,0,0),(0,1,0),(0,0,1)))
+        return right,up,normal,Vector(b.brush_center)
+    axes=[Vector(v) for v in ((1,0,0),(0,1,0),(0,0,1))]
+    right,up,normal=(axes[i] for i in AXES[b.plane])
+    return right,up,normal,normal*b.depth
 
-def stroke(path,p,b):
-    return (tuple(path),tuple(p.color),AXES[b.plane][0] if b.mirror else None,b.mirror_at)
+
+def reflected(p,axis,center):
+    n=Vector(axis)
+    return tuple(Vector(p)+2*(center-n.dot(Vector(p)))*n)
+
+
+def stroke(path,p,b,basis):
+    right,_,_,origin=basis
+    return (tuple(path),tuple(p.color),tuple(right) if b.mirror else None,b.mirror_at+right.dot(origin))
+
 
 def copies(point,axis,center):
-    if axis is not None and abs(point[axis]-center)>1e-5:
+    if axis is not None and abs(Vector(axis).dot(Vector(point))-center)>1e-5:
         return (point,reflected(point,axis,center))
     return (point,)
+
 
 def reduce_groups(groups,target):
     # Keep pairs together for symmetric drawings. Prefer far-apart samples.
@@ -318,26 +331,32 @@ class Drawing:
 def status(context,text):
     context.window_manager.formation_status=text
 
-def project(region,rv,mouse,b):
-    a,c,z=AXES[b.plane]
+def project(region,rv,mouse,basis):
+    _,_,normal,origin=basis
     v=view.region_2d_to_vector_3d(region,rv,mouse)
-    if abs(v[z])<.0001: return None
-    o=view.region_2d_to_origin_3d(region,rv,mouse)
-    q=o+v*((b.depth-o[z])/v[z])
-    q[z]=b.depth
+    denom=v.dot(normal)
+    if abs(denom)<.0001: return None
+    # Use the plane origin as a depth reference to avoid far-clip roundoff.
+    o=view.region_2d_to_location_3d(region,rv,mouse,origin)
+    q=o+v*((origin-o).dot(normal)/denom)
+    if rv.is_perspective and (rv.view_matrix @ q).z>=0: return None
     return tuple(q)
 
-def adjust(q,b,anchor,ctrl,shift):
-    a,c,z=AXES[b.plane]
-    q=list(q)
+
+def adjust(q,b,anchor,ctrl,shift,basis):
+    right,up,_,origin=basis
+    local=Vector(q)-origin
+    x,y=local.dot(right),local.dot(up)
     if ctrl or b.snap:
-        for k in (a,c): q[k]=round(q[k]/b.grid)*b.grid
+        x,y=round(x/b.grid)*b.grid,round(y/b.grid)*b.grid
     if shift and anchor is not None:
-        angle=round(math.atan2(q[c]-anchor[c],q[a]-anchor[a])*4/math.pi)*math.pi/4
-        dist=math.dist(anchor,q)
-        q[a]=anchor[a]+dist*math.cos(angle)
-        q[c]=anchor[c]+dist*math.sin(angle)
-    return tuple(q)
+        start=Vector(anchor)-origin
+        a,c=start.dot(right),start.dot(up)
+        angle=round(math.atan2(y-c,x-a)*4/math.pi)*math.pi/4
+        dist=math.hypot(x-a,y-c)
+        x,y=a+dist*math.cos(angle),c+dist*math.sin(angle)
+    return tuple(origin+right*x+up*y)
+
 
 def render(op):
     if op is not ACTIVE or bpy.context.area!=op.area: return
@@ -372,13 +391,11 @@ def render(op):
         gpu.state.point_size_set(5)
         draw('POINTS',d.bad,(1,.04,.05,.95))
         if op.hover is not None:
-            a,c,z=AXES[b.plane]
+            right,up,_,_=op.basis
             rad=b.eraser if op.erasing or b.kind=='ERASER' or op.resize else p.gap/2
             ring=[]
             for t in np.linspace(0,2*math.pi,49):
-                q=list(op.hover)
-                q[a]+=rad*math.cos(t)
-                q[c]+=rad*math.sin(t)
+                q=Vector(op.hover)+rad*(right*math.cos(t)+up*math.sin(t))
                 ring.append(tuple(q))
             draw('LINE_STRIP',ring,(1,.03,.03,1) if op.erasing or b.kind=='ERASER' or op.resize else (1,.65,.1,1))
     finally:
@@ -480,6 +497,7 @@ class FORMATION_OT_draw(bpy.types.Operator):
         self.area=context.area
         self.region=next(r for r in context.area.regions if r.type=='WINDOW')
         self.rv=context.space_data.region_3d
+        self.basis=drawing_basis(self.rv,b)
         self.timer=None
         self.handles=[]
         self.drag=False
@@ -515,14 +533,14 @@ class FORMATION_OT_draw(bpy.types.Operator):
 
     def preview(self,path):
         s=self.data.scene
-        self.ghost=stroke(path,s.formation_kit,s.drone_brush)
+        self.ghost=stroke(path,s.formation_kit,s.drone_brush,self.basis)
         self.dirty=True
 
     def commit(self,path):
         if not path: return
         s=self.data.scene
         d=self.data
-        item=stroke(path,s.formation_kit,s.drone_brush)
+        item=stroke(path,s.formation_kit,s.drone_brush,self.basis)
         d.checkpoint()
         if d.live: d.live_path(item)
         else:
@@ -545,7 +563,7 @@ class FORMATION_OT_draw(bpy.types.Operator):
         s=self.data.scene
         p=s.formation_kit
         b=s.drone_brush
-        args=(tuple(p.color),AXES[b.plane][0] if b.mirror else None,b.mirror_at)
+        args=stroke((),p,b,self.basis)[1:]
         if self.live_last is None:
             self.data.accept(q,*args)
             self.live_last=q
@@ -656,7 +674,7 @@ class FORMATION_OT_draw(bpy.types.Operator):
             self.dirty=False
             self.area.tag_redraw()
             return run
-        if t in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM','NUMPAD_1','NUMPAD_3','NUMPAD_7','NUMPAD_5','NUMPAD_PERIOD'}:
+        if t in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM','NUMPAD_2','NUMPAD_4','NUMPAD_6','NUMPAD_8','NUMPAD_9','NUMPAD_1','NUMPAD_3','NUMPAD_7','NUMPAD_5','NUMPAD_PERIOD'}:
             return passthrough
         r=self.region
         x,y=e.mouse_x-r.x,e.mouse_y-r.y
@@ -694,13 +712,17 @@ class FORMATION_OT_draw(bpy.types.Operator):
             self.ghost=None
             return run
         if t not in {'LEFTMOUSE','RIGHTMOUSE','MOUSEMOVE'}: return run
-        q=project(r,self.rv,(x,y),b)
+        if not self.drag and not self.nodes:
+            self.basis=drawing_basis(self.rv,b)
+        q=project(r,self.rv,(x,y),self.basis)
         if q is None:
-            self.hint='View is parallel to drawing plane. Choose another view.'
+            self.hover=None
+            self.hint='Plane is edge-on or behind the camera. Check Center or choose View.'
+            if e.value=='RELEASE': self.drag=False
             return run
         self.hint=''
         anchor=self.nodes[-1][0] if self.nodes else self.line[0] if self.drag and self.line else None
-        q=adjust(q,b,anchor,e.ctrl,e.shift)
+        q=adjust(q,b,anchor,e.ctrl,e.shift,self.basis)
         self.hover=q
         if press and t in {'LEFTMOUSE','RIGHTMOUSE'}:
             self.drag=True
@@ -802,7 +824,8 @@ def panel(layout,context):
     layout.prop(b,'kind',text="Brush")
     col=locked()
     col.prop(b,'plane',text="Plane")
-    col.prop(b,'depth',text="Depth "+'XYZ'[AXES[b.plane][2]])
+    if b.plane=='VIEW': col.prop(b,'brush_center',text='Center')
+    else: col.prop(b,'depth',text="Depth "+'XYZ'[AXES[b.plane][2]])
     # Keep invalid session inputs accessible even when starting with the eraser.
     if b.kind!='ERASER' or (b.mode=='HOLD' and d) or p.target<1 or p.gap<.001 or (
             p.maximum and p.target>p.maximum and (p.append or b.mode=='LIVE')):
@@ -834,7 +857,7 @@ def panel(layout,context):
     row=layout.row()
     if b.kind!='ERASER': row.prop(b,'mirror',text='Mirror')
     row.prop(b,'snap',text='Snap Grid')
-    if b.kind!='ERASER' and b.mirror: layout.prop(b,'mirror_at',text='Mirror at '+'XYZ'[AXES[b.plane][0]])
+    if b.kind!='ERASER' and b.mirror: layout.prop(b,'mirror_at',text='Mirror offset' if b.plane=='VIEW' else 'Mirror at '+'XYZ'[AXES[b.plane][0]])
     if b.snap: layout.prop(b,'grid',text='Grid (m)')
     def action(row,k,title):
         row.operator('formation_fix.brush_action',text=title).action=k

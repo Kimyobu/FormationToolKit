@@ -50,7 +50,8 @@ color|สี|Base LED color for new points without a source color.|สีไฟ�
 radius|รัศมีโดรน (ม.)|Display radius of the drone mesh, independent of safety checks.|รัศมีโมเดลที่แสดงในฉาก แยกจากเกณฑ์ตรวจระยะปลอดภัย
 keyframe|ลงคีย์|Record the formation at the current frame.|บันทึกรูปขบวนที่เฟรมปัจจุบัน
 maximum|จำนวนเพิ่มสูงสุด|Stop if more new drones are needed. Zero disables the cap.|หยุดถ้าต้องสร้างโดรนใหม่เกินจำนวนนี้ ใส่ 0 เพื่อไม่จำกัด
-brush_plane|ระนาบวาด|Choose the drawing plane.|เลือกระนาบที่ต้องการวาด
+brush_plane|ระนาบวาด|View faces the viewport. XY, XZ and YZ use fixed world planes.|เลือกตามมุมมองเพื่อวาดจากทุกด้าน หรือกำหนดระนาบโลกเอง
+brush_center|ศูนย์กลางระนาบ|World XYZ point on the drawing plane. The plane follows the view between strokes.|พิกัด XYZ ที่ระนาบวาดผ่าน หมุนมุมมองระหว่างเส้นเพื่อเปลี่ยนด้าน
 plane|ระนาบ|World plane used for two-dimensional input.|ระนาบสำหรับวางข้อมูลสองมิติ
 text|ข้อความ|Use A-Z, digits, spaces, + or -. Clear to use the grid.|ใช้ A-Z ตัวเลข ช่องว่าง + หรือ - ลบข้อความเพื่อใช้ตาราง
 grid|ตาราง|Separate rows with / and leave empty cells with a dot.|ใช้ / ขึ้นแถวใหม่ และจุดแทนช่องว่าง
@@ -221,6 +222,7 @@ Keep Plane|คงระนาบ
 Original|เดิม
 Hold|เก็บร่าง
 Live|สร้างทันที
+View|ตามมุมมอง
 Freehand|อิสระ
 Line|เส้นตรง
 Polyline|เส้นต่อเนื่อง
