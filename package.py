@@ -6,7 +6,7 @@ import zipfile
 root = Path(__file__).resolve().parent
 addon = root / "formation_fix_rcsa"
 viewer = Path(sys.argv[1]).resolve(strict=True)
-output = root / "FormationToolkit_4.2.9_Windows_x64.zip"
+output = root / "FormationToolkit_4.2.10_Windows_x64.zip"
 
 
 def packaged_source(source):

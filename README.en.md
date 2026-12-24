@@ -1,6 +1,6 @@
 # Formation Toolkit
 
-**Formation Toolkit 4.2.9** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.9/FormationToolkit_4.2.9_Windows_x64.zip) · [Animation guide](ADVANCED.md)
+**Formation Toolkit 4.2.10** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.10/FormationToolkit_4.2.10_Windows_x64.zip) · [Animation guide](ADVANCED.md)
 
 [ภาษาไทย](README.md) · **English**
 
@@ -8,9 +8,15 @@ Use **Formation → 12 Setting → Language** for independent English or Thai la
 
 Formation Toolkit is a Blender add-on for designing drone shows with RCSA EDU. You can reshape part of a fleet, for example by turning a row of drones into a circle while leaving the rest in place. Use **Fix Timeline** to check the transition and **GroundView** to see the show from the audience’s perspective.
 
+## Preview in Game
+
+Frame export now supports cancellation and launches GroundView in the background. Press G for a separate editing camera, Tab to toggle free look, and Enter or Esc to return to the spectator view.
+
+From 4.2.9, choose **12 Setting → Check for Updates → Download & Install**.
+
 ## Updating from 4.2.8
 
-Close GroundView, save your scene and use Update from ZIP once to install 4.2.9. Future releases are available under **12 Setting**. Enable Allow Online Access in Blender to check GitHub, or continue using offline ZIPs. Checks run every 24 hours by default. Stable excludes pre-releases, Beta includes them. Read What's New before selecting Download & Install. Automatic installation is opt-in. GroundView ships with every Toolkit ZIP.
+Close GroundView, save your scene and use Update from ZIP once to install 4.2.10. Future releases are available under **12 Setting**. Enable Allow Online Access in Blender to check GitHub, or continue using offline ZIPs. Checks run every 24 hours by default. Stable excludes pre-releases, Beta includes them. Read What's New before selecting Download & Install. Automatic installation is opt-in. GroundView ships with every Toolkit ZIP.
 
 Roll Back becomes available once this updater has backed up a previous installation. Updating from 4.2.8 with the old updater does not create that snapshot.
 
@@ -22,7 +28,7 @@ Formation Toolkit works with drones created by RCSA EDU. Install and enable both
 
 ## Installation on Windows x64
 
-Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.9 using the links below. Keep both ZIP files intact.
+Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.10 using the links below. Keep both ZIP files intact.
 
 ### 1. Install Blender
 
@@ -38,7 +44,7 @@ Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.9 using 
 
 ### 3. Install Formation Toolkit
 
-1. Download [FormationToolkit_4.2.9_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.9/FormationToolkit_4.2.9_Windows_x64.zip). GroundView is included.
+1. Download [FormationToolkit_4.2.10_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.10/FormationToolkit_4.2.10_Windows_x64.zip). GroundView is included.
 2. Return to **Edit → Preferences → Add-ons → upper-right dropdown → Install from Disk…**, select the Toolkit ZIP and confirm.
 3. Search for **RCSA Formation Toolkit** and make sure it is enabled. Close Preferences and open the **3D Viewport** sidebar. You should now see both **Formation** and **RCSA Tool**.
 
