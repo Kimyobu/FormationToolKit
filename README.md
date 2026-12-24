@@ -1,10 +1,10 @@
-# Formation Toolkit · ซอร์ส v4.2.14
+# Formation Toolkit · v4.2.14
 
 **ภาษาไทย** · [English](README.en.md)　|　Blender 5.3 · Windows x64
 
 | ดาวน์โหลดด่วน | ใช้เมื่อไหร่ |
 |---|---|
-| [**Formation Toolkit 4.2.13 + GroundView ↓**](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.13/FormationToolkit_4.2.13_Windows_x64.zip) | ติดตั้งเป็นลำดับที่ 2 หรือใช้ไฟล์นี้อัปเดต Toolkit |
+| [**Formation Toolkit 4.2.14 + GroundView ↓**](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.14/FormationToolkit_4.2.14_Windows_x64.zip) | ติดตั้งเป็นลำดับที่ 2 หรือใช้ไฟล์นี้อัปเดต Toolkit |
 | [**RCSA EDU · RCSA UI Design ↓**](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/RCSA_UI_Design_V1.zip) | ติดตั้งเป็นลำดับแรกเพื่อสร้างโดรนใน Blender |
 | [**GroundView ↗**](https://github.com/Kimyobu/GroundView) | ดูโปรเจกต์จำลองมุมผู้ชม โปรแกรมรวมอยู่ใน Toolkit แล้ว |
 
@@ -34,7 +34,7 @@ Formation Toolkit เป็นส่วนเสริม Blender สำหร�
 1. ติดตั้ง [Blender 5.3 สำหรับ Windows x64](https://download.blender.org/release/Blender5.3/) แล้วเปิดโปรแกรม
 2. ดาวน์โหลด ZIP สองไฟล์จากตารางด้านบน เก็บไว้ทั้งไฟล์โดยไม่ต้องแตก ZIP หากติดตั้งหลายเครื่อง ให้คัดลอกสองไฟล์นี้ไปที่แต่ละเครื่อง
 3. ไปที่ **Edit → Preferences → Add-ons** กดลูกศรมุมขวาบน เลือก **Install from Disk…** แล้วเลือก `RCSA_UI_Design_V1.zip` ค้นหา **RCSA UI Design** และติ๊กเปิดใช้งาน
-4. ทำซ้ำด้วย `FormationToolkit_4.2.13_Windows_x64.zip` แล้วเปิด **RCSA Formation Toolkit**
+4. ทำซ้ำด้วย `FormationToolkit_4.2.14_Windows_x64.zip` แล้วเปิด **RCSA Formation Toolkit**
 5. ปิด Preferences เลื่อนเมาส์ไปเหนือ **3D Viewport** แล้วกด **N** ถ้าแถบด้านขวาปิดอยู่ เมื่อติดตั้งสำเร็จจะเห็นทั้ง **RCSA Tool** และ **Formation**
 
 > เลือกไฟล์ Windows x64 จากหน้า Releases เท่านั้นสำหรับ Toolkit ไฟล์ **Source code (zip)** และ **Code → Download ZIP** เป็นซอร์สโค้ดซึ่งไม่มี GroundView ที่แพ็กพร้อมใช้ ส่วน `FormationToolkit-update.json` เป็นข้อมูลสำหรับระบบอัปเดต
@@ -61,7 +61,7 @@ GroundView จะอัปเดตพร้อม Toolkit ทุกครั้
 <a id="motions"></a>
 ### 2.4 ย้ายจากรุ่นเก่าที่ไม่มี MOTIONS หรือเปิดส่วนเสริมไม่ได้
 
-ซอร์สโค้ด 4.2.14 โหลดโมดูลย่อยของ Toolkit ใหม่เมื่อ Blender โหลดแพ็กเกจใหม่หลังติดตั้งทับ เพื่อลดปัญหาโมดูลรุ่นเก่าค้างอยู่ หากยังเปิดไม่ได้ให้ทำตามขั้นตอนด้านล่าง
+รุ่น 4.2.14 โหลดโมดูลย่อยของ Toolkit ใหม่เมื่อ Blender โหลดแพ็กเกจใหม่หลังติดตั้งทับ เพื่อลดปัญหาโมดูลรุ่นเก่าค้างอยู่ หากยังเปิดไม่ได้ให้ทำตามขั้นตอนด้านล่าง
 
 หากติดตั้งทับรุ่นเก่าแล้วพบข้อความนี้ ให้ถอน Toolkit เดิมและ **ปิด Blender ทุกหน้าต่างก่อนติดตั้งใหม่** วิธีนี้แก้ปัญหาได้จริงบนเครื่องที่พบอาการ
 
@@ -106,7 +106,7 @@ AttributeError: module 'formation_fix_rcsa.selection' has no attribute 'MOTIONS'
 | ไม่เห็นแท็บ Formation | ตรวจว่าเปิดทั้งสองส่วนเสริมแล้ว วางเมาส์เหนือ 3D Viewport และกด **N** |
 | เลือกโดรนแล้วจัดรูปไม่ได้ | ตรวจว่าเป็นโดรนที่สร้างด้วย RCSA EDU และอยู่ในกลุ่มเป้าหมาย |
 | เปิดไม่ได้เพราะไม่มี MOTIONS | ทำตาม [ขั้นตอน 2.4](#motions) โดยเฉพาะการเริ่ม Blender ใหม่ |
-| GitHub unavailable | ตรวจ **Allow Online Access** และ **12 Setting → Network Diagnostics** ในรุ่น 4.2.13 หากยังไม่ได้ให้ใช้ [ZIP](#zip) |
+| GitHub unavailable | ตรวจ **Allow Online Access** และ **12 Setting → Network Diagnostics** ในรุ่น 4.2.14 หากยังไม่ได้ให้ใช้ [ZIP](#zip) |
 | ต้องการย้อนรุ่น | ใช้ **Roll Back** เมื่อระบบมีสำเนาก่อนอัปเดต หากไม่มี ให้ใช้ไฟล์จาก [รุ่นก่อนหน้า](https://github.com/Kimyobu/FormationToolKit/releases) ตามวิธี 2.4 |
 
 **ก่อนนำไปใช้งาน** การจัดรูปตรวจระยะที่เฟรมเป้าหมาย ส่วน Fix Timeline ตรวจช่วงที่เลือก ควรตรวจช่วงข้างเคียงและเล่นซ้ำทั้งโชว์ ตรวจข้อกำหนดการแข่งขันจากผู้จัดโดยตรง ผลจำลองไม่รับรองความปลอดภัยในการบินจริง
