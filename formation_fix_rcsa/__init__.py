@@ -1336,40 +1336,49 @@ def draw_tools(layout,p,context):
     if t!="6":
         row.operator("formation_fix.make",text="Key Selected Drones" if selected else "Append Group" if p.append else "Apply Formation",icon="PLAY").preview=False
 
-class FORMATION_OT_game(bpy.types.Operator):
+class FORMATION_OT_game(jobs.Job,bpy.types.Operator):
     bl_idname = "formation_fix.preview_game"
     bl_label = "Preview in Game"
     bl_description = "Open the current scene animation in GroundView"
 
     def execute(self, context):
+        if bpy.app.background:
+            jobs.run_sync(self.preview_steps(context.scene))
+            return {'FINISHED'}
+        return self.begin(context, self.preview_steps(context.scene))
+
+    @staticmethod
+    def preview_steps(scene):
+        import os
         import subprocess
         import tempfile
         from pathlib import Path
-        from .groundview import export_show
+        from .groundview import export_steps
 
-        import os
         bundled = Path(__file__).resolve().parent / "GroundView.exe"
         exe = Path(os.environ.get("GROUNDVIEW_EXE") or bundled)
-        if not exe.is_file() and bundled.is_file():
+        if not exe.is_file():
             exe = bundled
         if not exe.is_file():
-            self.report({'ERROR'}, f"GroundView not found at {exe}")
-            return {'CANCELLED'}
+            raise FileNotFoundError(f"GroundView not found at {exe}")
+        folder = tempfile.TemporaryDirectory(prefix="GroundView-")
         try:
-            folder = tempfile.TemporaryDirectory(prefix="GroundView-")
             path = Path(folder.name) / "preview.json"
-            export_show(context.scene, path)
+            yield from export_steps(scene, path)
+            yield "Opening GroundView", 1.0
             player = subprocess.Popen([str(exe), "--", "--preview", str(path)], cwd=exe.parent)
-            def cleanup():
-                if player.poll() is None:
-                    return 5.0
-                folder.cleanup()
-                return None
-            bpy.app.timers.register(cleanup, first_interval=5.0, persistent=True)
-        except Exception as exc:
-            self.report({'ERROR'}, str(exc))
-            return {'CANCELLED'}
-        return {'FINISHED'}
+        except BaseException:
+            folder.cleanup()
+            raise
+
+        def cleanup():
+            if player.poll() is None:
+                return 5.0
+            folder.cleanup()
+            return None
+
+        bpy.app.timers.register(cleanup, first_interval=5.0, persistent=True)
+        return "GroundView opened"
 
 
 class FORMATION_PT_main(bpy.types.Panel):

@@ -95,6 +95,12 @@ def led_color(obj: bpy.types.Object, frame: int) -> tuple[float, ...]:
 
 
 def export_show(scene: bpy.types.Scene, path: Path) -> None:
+    for _ in export_steps(scene, path):
+        pass
+
+
+def export_steps(scene, path):
+    """Yield between evaluated frames so the Blender modal timer can service input."""
     drones = get_drones(scene)
     first, last = scene.frame_start, scene.frame_end
     original, subframe = scene.frame_current, scene.frame_subframe
@@ -120,10 +126,12 @@ def export_show(scene: bpy.types.Scene, path: Path) -> None:
                     row.append([*position, *led_color(obj, frame)])
                 if frame != first:
                     temp.write(",\n")
-                json.dump(row, temp, allow_nan=False, separators=(",", ":"))
+                temp.write(json.dumps(row, allow_nan=False, separators=(",", ":")))
+                done = frame - first + 1
+                total = last - first + 1
+                yield f"Exporting {done}/{total} frames ({done/total:.0%})", done / total
             temp.write("]}\n")
         temporary_path.replace(path)
     finally:
         temporary_path.unlink(missing_ok=True)
         scene.frame_set(original, subframe=subframe)
-

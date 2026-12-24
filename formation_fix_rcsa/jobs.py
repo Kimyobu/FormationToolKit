@@ -56,7 +56,7 @@ class Job:
         finally:
             active = None
             context.window_manager.event_timer_remove(self.timer)
-            if not isinstance(self,Suggest) and self.scene == context.scene and (self.bl_idname == "formation_fix.run" or not success or self.scene.formation_kit.keyframe):
+            if not isinstance(self,Suggest) and self.bl_idname != "formation_fix.preview_game" and self.scene == context.scene and (self.bl_idname == "formation_fix.run" or not success or self.scene.formation_kit.keyframe):
                 self.scene.frame_set(self.frame[0],subframe=self.frame[1])
             context.window_manager.formation_status = message
             for area in context.screen.areas:
