@@ -1,69 +1,112 @@
-# Formation Toolkit
+# Formation Toolkit · v4.2.13
 
-**Formation Toolkit 4.2.13** · [Windows x64 ZIP](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.13/FormationToolkit_4.2.13_Windows_x64.zip) · [Animation guide](ADVANCED.md)
+[ภาษาไทย](README.md) · **English**　|　Blender 5.3 · Windows x64
 
-[ภาษาไทย](README.md) · **English**
+| Quick downloads | What you need |
+|---|---|
+| [**Formation Toolkit 4.2.13 + GroundView ↓**](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.13/FormationToolkit_4.2.13_Windows_x64.zip) | Install second. Use the same ZIP for offline updates. |
+| [**RCSA EDU · RCSA UI Design ↓**](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/RCSA_UI_Design_V1.zip) | Install first to create drones in Blender. |
+| [**GroundView ↗**](https://github.com/Kimyobu/GroundView) | Explore the spectator simulator. The Toolkit ZIP already includes the app. |
 
-Use **Formation → 12 Setting → Language** for independent English or Thai labels and hover help. In new scenes the brush starts in Live mode. Shared palette edits also affect RCSA. Preview in Game opens GroundView Midnight.
+[Installation](#install) · [MOTIONS error](#motions) · [First show](#first-show) · [Modules](#modules) · [Troubleshooting](#help) · [Latest release](https://github.com/Kimyobu/FormationToolKit/releases/latest)
 
-Formation Toolkit is a Blender add-on for designing drone shows with RCSA EDU. You can reshape part of a fleet, for example by turning a row of drones into a circle while leaving the rest in place. Use **Fix Timeline** to check the transition and **GroundView** to see the show from the audience’s perspective.
+## 1. What does Formation Toolkit do?
 
-## 08 Drone Brush
+Formation Toolkit is a Blender add-on for designing drone shows with RCSA EDU. Create drones in **RCSA Tool**, then use **Formation** to arrange them into letters and shapes, animate movement, design lighting and check transitions.
 
-Set Plane to View to draw from any direction in orthographic or perspective view. Center sets a world point on the plane. Press Backtick in the viewport during Start Drawing to open Blender's View Pie. Each stroke keeps its starting plane. Finish polylines and Bezier paths with Enter before changing views.
+For example, turn the front row into a circle while keeping its center in place. Check the transition with **Fix Timeline**, then choose **Preview in Game** to walk around the viewing area in GroundView.
 
-## Preview in Game
+This project is independent of [RCSA](https://www.rcsadrone.com/index_th.php). Install and enable the two add-ons separately.
 
-Frame export now supports cancellation and launches GroundView in the background. Press G for a separate editing camera, Tab to toggle free look, and Enter or Esc to return to the spectator view.
+<a id="install"></a>
+## 2. Install or update
 
-From 4.2.9, choose **12 Setting → Check for Updates → Download & Install**.
+| Your setup | Method |
+|---|---|
+| New computer or fresh Blender 5.3 installation | [First installation](#fresh) |
+| Working Toolkit 4.2.9 or newer | [GitHub updates](#online) |
+| Toolkit 4.2.8 or an offline machine | [Update from ZIP](#zip) |
+| Toolkit cannot start or MOTIONS is missing | [Remove, restart and reinstall](#motions) |
 
-## Updating from 4.2.8
+<a id="fresh"></a>
+### 2.1 First installation
 
-Close GroundView, save your scene and use Update from ZIP once to install 4.2.13. Future releases are available under **12 Setting**. Enable Allow Online Access in Blender to check GitHub, or continue using offline ZIPs. Checks run hourly by default. Choose 15 minutes, 1, 6 or 24 hours under Check interval. Interrupted downloads retry within the same job and verify SHA-256 before installation. Stable excludes pre-releases, Beta includes them. Read What's New before selecting Download & Install. Automatic installation is opt-in. GroundView ships with every Toolkit ZIP.
+1. Install [Blender 5.3 for Windows x64](https://download.blender.org/release/Blender5.3/) and launch it.
+2. Download both ZIPs from the table above. Keep them intact. You can copy both files to other machines for offline installation.
+3. Open **Edit → Preferences → Add-ons**. Click the upper-right dropdown, choose **Install from Disk…** and select `RCSA_UI_Design_V1.zip`. Find **RCSA UI Design** and enable it.
+4. Repeat with `FormationToolkit_4.2.13_Windows_x64.zip` and enable **RCSA Formation Toolkit**.
+5. Close Preferences. Hover over the **3D Viewport** and press **N** if the sidebar is closed. Look for both **RCSA Tool** and **Formation**.
 
-Roll Back becomes available once this updater has backed up a previous installation. Updating from 4.2.8 with the old updater does not create that snapshot.
+> Choose the Windows x64 release asset. **Source code (zip)** and **Code → Download ZIP** omit the packaged GroundView app. The updater reads `FormationToolkit-update.json` automatically.
 
-## About RCSA and RCSA EDU
+<a id="online"></a>
+### 2.2 Manual and automatic GitHub updates
 
-[RCSA](https://www.rcsadrone.com/index_th.php) is a Thai association that promotes model aircraft and radio control sports. **RCSA EDU** is an educational Blender add-on for creating simulated drones, setting colors, animating movement and running basic checks.
+Save your scene, stop playback and close GroundView. Enable **Allow Online Access** in Blender Preferences and open **Formation → 12 Setting**.
 
-Formation Toolkit works with drones created by RCSA EDU. Install and enable both add-ons separately. Formation Toolkit is an independent project with no official affiliation with RCSA.
+- **Update now** — Click **Check for Updates**, review **What's New** and choose **Download & Install** when a newer version appears.
+- **Automatic checks** — Enable this and set **Check interval** to 15 minutes, 1 hour (default), 6 hours or 24 hours while Blender is running.
+- **Auto Install** — Turn this on to install a new version after an automatic check in an idle session. It defaults to off. Save your changes and return to Object Mode.
+- **Update Channel** — Choose **Stable** for the team or **Beta** to include pre-releases.
 
-## Installation on Windows x64
+GroundView updates with the Toolkit. Manage RCSA EDU separately.
 
-Use **Blender 5.3**. Install RCSA EDU first, then Formation Toolkit 4.2.13 using the links below. Keep both ZIP files intact.
+<a id="zip"></a>
+### 2.3 Update from ZIP or offline
 
-### 1. Install Blender
+1. Download the Windows x64 ZIP from [Releases](https://github.com/Kimyobu/FormationToolKit/releases/latest) on a connected computer and copy it to the target machine.
+2. Save your scene, stop playback and close GroundView. Choose **Formation → 12 Setting → Update from ZIP**. On older versions look for **Update from ZIP** in the Formation panel.
+3. Select the Toolkit ZIP, confirm and check the version in the panel. If the button is missing, use section 2.4.
 
-1. Get the Blender 5.3 installer for Windows x64 from [Blender Downloads](https://www.blender.org/download/). If the page lists a different version, check the [Blender release archive](https://download.blender.org/release/).
-2. Run the installer, follow the prompts, launch Blender and choose **File → New → General**.
+<a id="motions"></a>
+### 2.4 Upgrade from a version without MOTIONS or recover a failed install
 
-### 2. Install RCSA EDU
+If installing over an older release produces this error, remove the Toolkit and **close all Blender windows before reinstalling**. This sequence resolved the reported issue.
 
-1. Download [RCSA_UI_Design_V1.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.1.0/RCSA_UI_Design_V1.zip).
-2. Open **Edit → Preferences → Add-ons**, click the upper-right dropdown and choose **Install from Disk…**.
-3. Select the ZIP and confirm. Search for **RCSA UI Design** in Add-ons and make sure its checkbox is enabled.
-4. Close Preferences. Hover over the **3D Viewport** and press **N** if the sidebar is closed. Look for **RCSA Tool**, **Model & Animation** and **Safety Check**.
+```text
+AttributeError: module 'formation_fix_rcsa.selection' has no attribute 'MOTIONS'
+```
 
-### 3. Install Formation Toolkit
+1. Back up your `.blend` file and open **Edit → Preferences → Add-ons**.
+2. Expand **RCSA Formation Toolkit** and choose **Remove** or **Uninstall**. Leave **RCSA UI Design** installed.
+3. **Close every Blender window, then reopen Blender.** Restarting clears older Python modules that can stay loaded when you toggle the add-on.
+4. Choose **Install from Disk…**, install the Toolkit ZIP above and enable it. Check that **Formation → 09 Model & Animation** opens.
 
-1. Download [FormationToolkit_4.2.13_Windows_x64.zip](https://github.com/Kimyobu/FormationToolKit/releases/download/v4.2.13/FormationToolkit_4.2.13_Windows_x64.zip). GroundView is included.
-2. Return to **Edit → Preferences → Add-ons → upper-right dropdown → Install from Disk…**, select the Toolkit ZIP and confirm.
-3. Search for **RCSA Formation Toolkit** and make sure it is enabled. Close Preferences and open the **3D Viewport** sidebar. You should now see both **Formation** and **RCSA Tool**.
+<a id="first-show"></a>
+## 3. Make your first two-keyframe show
 
-## Try your first formation
+1. In a practice scene, create drones with **RCSA Tool** and select a group.
+2. At frame 1 open **Formation → 04 Shapes**. Enable **Selected Drones** and **Keep Original Center**, choose a circle and click **Key Selected Drones**.
+3. At frame 121 select the same drones, choose another shape and click **Key Selected Drones** again.
+4. At frame 60 open **07 Fix Timeline → Preview**. Review spacing and speed before applying changes.
+5. Click **Preview in Game** to see the show in GroundView. Press **P** to pause or resume. Click **?** for controls.
 
-1. In a practice scene, create drones with **RCSA Tool** and select the group you want to reshape.
-2. Go to the desired frame, open **Formation**, choose **Selected Drones** and pick a shape. Leave **Keep Original Center** enabled to center the shape on the group’s current average position.
-3. Click **Apply** to key the positions at this frame. Review spacing warnings, then move to another frame and create a second shape with the same drones.
-4. Place the playhead between the two keyframes. Use **Preview** in **Fix Timeline** to review the transition before applying changes. Choose **Formation → Preview in Game** to watch the show in GroundView.
+These frames are practice values. If a setting fails, try **Find Suggestion** where available. **Apply Suggestion** fills the inputs so you can review them before applying the formation.
 
-> Back up your scene before editing the timeline or updating add-ons. **Apply** checks spacing at the formation frame. **Fix Timeline** checks only the active segment. Recheck adjacent segments and the full show. Simulation results do not certify real flight safety.
+<a id="modules"></a>
+## 4. Choose a module
 
-If tabs are missing, hover over the **3D Viewport** when pressing **N** and check that both add-ons are enabled. If the tabs appear but you cannot apply a shape, check that you selected drones created with RCSA EDU.
+| Module | Use it to |
+|---|---|
+| 01 Grid & Text · 02 Lines / XYZ | Arrange grids, lettering and lines along axes. |
+| 03 Image · 04 Shapes · 05 Model | Build formations from images, shapes and 3D models. |
+| 06 Check · 07 Fix Timeline | Check a formation and preview transition corrections. |
+| 08 Drone Brush | Set **Plane → View** to draw from any view. Press Backtick during drawing to open the View Pie. |
+| 09 Model & Animation | Animate waves, wing flaps and movement along a chosen axis. |
+| 10 LED & Groups · 11 Light Effects | Group drones, assign colors and animate lights. Shared palette edits also affect RCSA. |
+| 12 Setting | Set **UI Lang** and **Doc Lang** independently and manage updates. |
 
-## Further reading
+<a id="help"></a>
+## 5. Troubleshooting and final checks
 
-- [Advanced tools and upgrades](ADVANCED.md) covers Smart Timing and modules 09–12.
-- [Benchmarks and testing](BENCHMARK.md) · [GroundView source](https://github.com/Kimyobu/GroundView)
+| Symptom | What to check |
+|---|---|
+| Missing Formation tab | Enable both add-ons and press **N** over the 3D Viewport. |
+| Cannot reshape selected drones | Check that RCSA EDU created the drones and they belong to the target group. |
+| Missing MOTIONS | Follow [section 2.4](#motions), including the Blender restart. |
+| GitHub unavailable | Check **Allow Online Access** and **12 Setting → Network Diagnostics** in 4.2.13. Use the [offline ZIP](#zip) if needed. |
+| Need an older version | Use **Roll Back** if an update snapshot exists. Otherwise follow section 2.4 with a [previous release](https://github.com/Kimyobu/FormationToolKit/releases). |
+
+**Before submission**, check neighboring transitions and replay the full show. Applying a formation checks spacing at the target frame. Fix Timeline checks the active segment. Confirm competition requirements with the organizer. Simulation results do not certify real flight safety.
+
+[Advanced guide](ADVANCED.md) · [Performance benchmarks](BENCHMARK.md) · [Update benchmarks](UPDATE_BENCHMARK.md) · [Security](SECURITY.md)
