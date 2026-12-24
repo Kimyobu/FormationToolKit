@@ -674,6 +674,9 @@ class FORMATION_OT_draw(bpy.types.Operator):
             self.dirty=False
             self.area.tag_redraw()
             return run
+        # Let Blender handle the native view pie, including click/drag keymaps.
+        if t=='ACCENT_GRAVE' and not (e.ctrl or e.alt or e.shift or e.oskey):
+            return passthrough
         if t in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','TRACKPADPAN','TRACKPADZOOM','NUMPAD_2','NUMPAD_4','NUMPAD_6','NUMPAD_8','NUMPAD_9','NUMPAD_1','NUMPAD_3','NUMPAD_7','NUMPAD_5','NUMPAD_PERIOD'}:
             return passthrough
         r=self.region
